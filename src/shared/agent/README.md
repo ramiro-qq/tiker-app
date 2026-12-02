@@ -1,6 +1,10 @@
 # 公共 Agent 模块
 
-探知的 Agent 调用与约束集中在此目录（前端）和 `src-tauri/src/agent/`（后端）。
+当前探知页面使用 `explore.ts` → `src-tauri/src/explore/` → `agent-runtime/` 的 V2 链路，实际执行 LangChain / LangGraph。设计及验证记录见 [V2 方案](../../../docs/learning/explore-v2/technical-design.md) 和 [实施记录](../../../docs/learning/explore-v2/implementation-report.md)。
+
+以下 `learningAgent.intent/research/generate` 与 `src-tauri/src/agent/learning.rs` 为保留的旧兼容接口，页面已不再通过三阶段接口生成材料。旧流程允许知识补充的描述不适用于 V2；V2 所有事实段落必须通过证据映射及复核。
+
+公共来源读取和配图仍复用 `src-tauri/src/agent/`。
 模型调用、来源读取和证据约束均在公共模块维护，页面只负责会话与展示。
 
 ## 前端入口
@@ -18,6 +22,7 @@
 `src/services/learning.ts` 保留兼容 API 与归档入口；文件系统归档不是 Agent 工具。
 `src/features/learning/{progress,taskQueue}.ts` 只做兼容导出，新增逻辑请写到公共目录。
 React 的进度展示组件、输入框与会话队列界面继续由探知管理。
+正式答复通过 `materialHtml` 解析 Markdown 并清理危险 HTML；用户消息保持原文。流式更新和历史答复共用此入口，HTTP/HTTPS 来源链接交给系统浏览器打开。
 
 ## 后端入口
 
@@ -61,6 +66,7 @@ React 的进度展示组件、输入框与会话队列界面继续由探知管�
 4. 有指定网址时，阅读预算用于该入口及相关链接，不用无关搜索结果替代。每份来源携带 `originUrl`。规划模型逐篇筛选相关正文，并用 `sourceNotes` 报告简短依据。
 5. 读取后、筛选后、生成前均检查证据。每个指定入口必须有实际可读且筛选保留的正文；无证据时返回原因并暂停生成。生成后的每份材料必须包含有效来源编号。纯主题学习仍允许明确标记未核验的知识补充。
 6. 会话保存 `sourceUrls`，后续通过模型选项传入，避免截断对话导致约束消失；旧会话字段可缺省，旧 requirements 继续忽略。
+7. 材料生成提示词约束 CommonMark/GFM 常用格式：中文标签使用 `**关键词**：正文`，强调标记内侧无首尾空白；同时要求标题/列表空格、块间空行、代码围栏闭合、表格分隔行与链接配对，并在输出前自检。该约束作用于新生成及追问改写的材料，不会自动修复已保存的旧文档；模型自检不等同于确定性的语法校验。
 
 当前只读取公开静态 HTML / Markdown，不执行网站 JavaScript，也不绕过登录或订阅。GitHub API 受公共接口限流影响，失败时回退网页读取。链接排序、阅读预算、站点解析器和证据校验可分别在上述公共文件中升级。
 
@@ -78,3 +84,10 @@ npm run build
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml supplied_github_repository_can_be_read_through_the_system_network -- --ignored --nocapture
 ```
+
+## 文章配图
+
+`illustrations.rs` 默认复用当前文字模型生成 Mermaid 流程/架构图；配置生图服务后，
+使用内置 `baoyu-article-illustrator` 分析正文并保存逐图提示词。
+`illustration_backend.rs` 提供可选的真实 PNG 生图接口。材料和归档预览均本地渲染 Mermaid，
+生成失败保留正文，不生成替代卡片。配置、文件位置及验证方式见 [接入说明](../../../docs/article-illustration-integration.md)。

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "evidence-review",
+  "version": "1.0.0",
+  "kind": "review",
+  "tags": [
+    "*"
+  ],
+  "priority": 50,
+  "requiredTools": [
+    "get_evidence",
+    "read_learning_memory"
+  ],
+  "sourcePolicy": {
+    "preferPrimarySources": true,
+    "preferredDomains": [],
+    "blockedDomains": []
+  },
+  "resources": []
+}

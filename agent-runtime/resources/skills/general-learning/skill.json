@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "general-learning",
+  "version": "1.0.0",
+  "kind": "domain",
+  "tags": ["*"],
+  "priority": 0,
+  "requiredTools": ["search_web", "fetch_page", "read_github", "get_evidence"],
+  "sourcePolicy": {
+    "preferPrimarySources": true,
+    "requiredDiscoveryChannels": ["juejin", "github", "baidu", "toutiao"],
+    "preferredDomains": ["juejin.cn", "github.com", "toutiao.com"],
+    "blockedDomains": [],
+    "communityEvidenceRole": "examples_and_explanations"
+  },
+  "resources": []
+}

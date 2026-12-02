@@ -209,14 +209,12 @@ mod tests {
     #[test]
     fn illustrated_material_archives_as_a_portable_document() {
         let root = std::env::temp_dir().join(format!("tiker-illustrated-{}", uuid::Uuid::new_v4()));
-        let card = serde_json::from_value(serde_json::json!({
-            "title":"RAG 的三个关键环节", "subtitle":"从问题出发，让回答有据可查",
-            "items":[{"label":"检索原文","detail":"从知识库找出与问题相关的片段"},
-                {"label":"组织回答","detail":"根据检索片段解释问题，并保留来源"},
-                {"label":"核对证据","detail":"检查引用是否支持结论，资料不足时明确说明"}]
-        }))
-        .unwrap();
-        let md = crate::agent::illustrations::insert_card("# RAG 学习指南\n\n先查资料，再组织回答。\n\n## 核心原理\n检索与生成共同决定回答质量。[1]", &card).unwrap();
+        let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD,
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=").unwrap();
+        let image = crate::agent::illustrations::raster_data_uri(&png).unwrap();
+        let md = format!(
+            "# RAG 学习指南\n\n## 核心原理\n检索与生成共同决定回答质量。[1]\n\n![检索与生成]({image})\n"
+        );
         let id = uuid::Uuid::new_v4().to_string();
         let saved = archive_at(&root, &id, "RAG 学习指南", &[], &md).unwrap();
         assert_eq!(fs::read_to_string(&saved).unwrap(), md);
@@ -224,9 +222,7 @@ mod tests {
             archive_at(&root, &id, "RAG 学习指南", &[], &md).unwrap(),
             saved
         );
-        assert!(md.contains("data:image/svg+xml;base64,"));
-        // Leave the generated sample outside the repository for browser visual QA.
-        fs::write(std::env::temp_dir().join("tiker-image-crafter-qa.md"), &md).unwrap();
+        assert!(md.contains("data:image/png;base64,"));
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

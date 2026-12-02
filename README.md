@@ -91,6 +91,20 @@ Tiker 是一款本地资料管理与 AI 学习桌面应用：遇见好内容，�
 
 执行过程中可以查看学习步骤、来源与进度；追问支持排队，也能停止当前轮次。探知使用你在设置中配置的自定义模型，输入框底部可直接切换。它帮助搜集、解释和组织知识；生成内容仍需结合引用与实践自行判断。[了解探知的材料组织方式](docs/learning/progressive-learning-design.md)
 
+### 探知 V2：保留证据，逐章复核
+
+当前探知由 Rust 宿主与随应用打包的 Node 运行时协作，使用 LangChain / LangGraph 执行学习工作流。系统确认知识类型、选用学习 Skill，再读取来源、建立知识点证据台账、编排大纲并逐章写作与复核。证据不足或复核未通过时提示补充来源或缩小范围；本轮暂停和失败会保留此前已发布材料。
+
+在「插件 → 探知配置」可导入、启停和删除 Skill，编辑、重置或撤销本地工作流，以及维护纠错记忆。工作流与记忆按资料库保存，Skill 按应用共享；来源原文和任务恢复记录保存在本机，不参与现有 GitHub 内容同步。事实复核仍依赖所选模型，完整真实样本和四平台发行验收尚未完成。[实施与验证边界](docs/learning/explore-v2/implementation-report.md) · [运行时说明](agent-runtime/README.md)
+
+已有材料支持安全 Markdown、Mermaid 图解和内嵌图片预览。旧 Agent 材料生成链路还包含文章配图适配：未完整配置生图服务时生成 Mermaid，配置独立生图服务后可生成 PNG；这项适配尚未接入探知 V2 工作流。[配图配置与边界](docs/article-illustration-integration.md)
+
+## 快读：从一篇文章中提取重点
+
+从侧栏底部「快读」粘贴文章链接或正文，选择已配置的自定义模型，即可整理文章主旨、关键事实、论证关系和结论。快读只分析本次输入，不跟随文章中的链接扩展检索；读取失败时可改为粘贴正文，单次正文上限为 80,000 字。
+
+结果以 Markdown 文件卡片呈现，支持侧栏预览、复制和下载；可新建、切换、删除会话并撤销删除，也可停止当前分析。会话保存在当前设备的 WebView 本地存储中，下载不会自动写入资料库或触发 GitHub 内容同步。生成内容仍需对照原文核实。
+
 ## 文档与搜索：让学习成果留下来
 
 收藏帮你保留入口，探知帮你梳理知识，文档承接自己的笔记与归档材料。你可以在本地资料库编辑 Markdown、管理目录与标签、使用表格和文件预览，再通过搜索找回相关内容。
@@ -117,7 +131,7 @@ PDF、图片、文本、Markdown、CSV/TSV 等支持范围见 [文件预览](doc
 
 技术栈：Tauri 2、React 19、TypeScript 与 Rust。[文档索引](docs/README.md) · [更新记录](CHANGELOG.md) · [版本发布](docs/releasing.md)
 
-准备 Node.js **22.18+**（建议 Node 24 LTS）、npm、Rust stable，以及对应平台的 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)。Linux 还需 Secret Service / DBus 开发依赖，旧 GitHub Token 迁移仍使用系统凭据库。
+准备 Node.js **22.23+**（建议 Node 24 LTS，探知运行时使用 `node:sqlite`）、npm、Rust stable，以及对应平台的 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)。Linux 还需 Secret Service / DBus 开发依赖，旧 GitHub Token 迁移仍使用系统凭据库。
 
 ```sh
 npm ci
@@ -126,15 +140,23 @@ npm run tauri dev
 
 仅预览前端：`npm run dev`。浏览器预览无法替代桌面文件授权、模型请求、协议唤起与真实同步验收。开发及构建前会自动从 `src/assets/brand-mark.svg` 生成应用/扩展图标，打包剪藏插件，并复制版本匹配的离线预览资源。
 
+`npm ci` 会安装 `agent-runtime/package-lock.json` 锁定的探知依赖；Tauri 开发和打包会自动生成独立 JS、复制资源与当前架构的 Node，安装包用户无需另装 Node/npm。跨架构构建需使用目标架构的原生主机。单独运行 Rust 测试前先执行 `npm run prepare:explore`。
+
 ```sh
 npm run check:version
 npm run check:focus-styles
+npm run test:explore
+npm run test:agent
+npm run test:quick-read
 npm run build
+npm run prepare:explore
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 npm run tauri build
 ```
 
 完整开发流程、测试分组和目录结构见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+独立产品介绍站位于 `website/`，无需应用构建即可通过静态 HTTP 服务预览，例如 `python3 -m http.server 8080 --directory website`。其中的界面图片同样来自设计稿；该目录随源码维护，推送代码不会自动部署网站。
 
 ## 模型与隐私
 

@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.ai.reader.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/prepare-agent-runtime.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node scripts/prepare-agent-runtime.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -37,7 +37,13 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "externalBin": [
+      "binaries/tiker-node"
+    ],
+    "resources": {
+      "agent-runtime/": "agent-runtime/"
+    }
   },
   "plugins": {
     "deep-link": {

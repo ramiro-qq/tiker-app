@@ -23,5 +23,7 @@
 - [配置模板](../config/templates/README.md)
 - [配置安全与同步边界](configuration-security-and-sync.md)
 - [共享 Agent](../src/shared/agent/README.md)
+- [探知 V2 技术方案](learning/explore-v2/technical-design.md)
+- [探知 V2 实施与验证记录](learning/explore-v2/implementation-report.md)
 
 README 使用的精选公开设计稿见 [展示图片说明](images/README.md)。其余设计工作文件、本机验收截图、会话记录及内部验收材料保留在维护者本地。历史设计文档中的方案以当前实现和上述用户指南为准。

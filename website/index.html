@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tiker — 让值得收藏的链接找得到，让想学的知识有路径</title>
+    <meta
+      name="description"
+      content="Tiker 是一款本地优先的资料管理与 AI 学习桌面应用：AI 剪藏整理链接用途与目录，探知把学习目标变成可阅读、可实践的材料，成果归档到自己的文档库。支持 macOS、Windows 与 Linux。"
+    />
+    <meta name="theme-color" content="#f7f8fc" />
+    <meta property="og:title" content="Tiker — 收藏找得到，知识学得懂" />
+    <meta
+      property="og:description"
+      content="本地资料管理与 AI 学习桌面应用。收藏、探知、文档与搜索，在同一个本地空间完成。"
+    />
+    <link rel="icon" type="image/svg+xml" href="./assets/brand-mark.svg" />
+    <link rel="apple-touch-icon" href="./assets/brand-mark.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到主要内容</a>
+
+    <header class="site-header" id="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="Tiker 首页">
+          <img src="./assets/brand-mark.svg" alt="" width="28" height="28" />
+          <span>Tiker</span>
+        </a>
+
+        <nav class="nav" id="nav" aria-label="主导航">
+          <a href="#features">功能</a>
+          <a href="#highlights">亮点</a>
+          <a href="#workflow">使用方式</a>
+          <a href="#download">下载</a>
+          <a href="#faq">常见问题</a>
+        </nav>
+
+        <div class="header-actions">
+          <a class="ghost-link" href="https://github.com/ramiro-qq/tiker-app" target="_blank" rel="noreferrer">
+            GitHub
+          </a>
+          <a class="button button-primary button-sm" href="#download">获取 Tiker</a>
+          <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="打开导航菜单">
+            <span></span><span></span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="hero-bg" aria-hidden="true">
+          <div class="hero-glow hero-glow-a"></div>
+          <div class="hero-glow hero-glow-b"></div>
+          <div class="hero-grid"></div>
+        </div>
+
+        <div class="container hero-inner">
+          <p class="eyebrow reveal">
+            <span class="pulse-dot"></span>
+            Tiker 0.1.0 · 本地优先的 AI 学习桌面应用
+          </p>
+          <h1 class="reveal">
+            让值得收藏的链接<span class="mark">找得到</span>，<br />
+            让想学的知识<span class="mark">有路径</span>。
+          </h1>
+          <p class="hero-lead reveal">
+            Tiker 把「收藏」「探知」「文档」放进同一个本地空间。遇见好内容，AI 帮你整理用途、目录和标签；遇见新知识，从目标出发检索、讲解、练习，再把成果归档下来。
+          </p>
+
+          <div class="hero-cta reveal">
+            <a class="button button-primary" href="#download">
+              下载 Tiker
+              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 3v10" /><path d="m6 9 4 4 4-4" /><path d="M4 16h12" />
+              </svg>
+            </a>
+            <a class="button button-ghost" href="https://github.com/ramiro-qq/tiker-app" target="_blank" rel="noreferrer">
+              查看开源代码
+            </a>
+          </div>
+
+          <p class="hero-meta reveal">macOS · Windows · Linux　|　数据留在本机　|　模型由你选择</p>
+
+          <div class="hero-visual reveal">
+            <div class="window">
+              <div class="window-bar">
+                <span class="dot dot-a"></span>
+                <span class="dot dot-b"></span>
+                <span class="dot dot-c"></span>
+                <span class="window-title">Tiker — 探知</span>
+              </div>
+              <img
+                src="./assets/hero-explore.webp"
+                alt="Tiker 探知首页界面：输入想学的知识、已有基础和困惑，下方给出学习主题示例"
+                width="1724"
+                height="1032"
+                loading="eager"
+              />
+            </div>
+
+            <div class="float-card float-card-a" aria-hidden="true">
+              <span class="float-icon">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3v18" /><path d="M3 12h18" />
+                </svg>
+              </span>
+              <div>
+                <strong>AI 整理用途</strong>
+                <span>标题 · 简介 · 目录</span>
+              </div>
+            </div>
+
+            <div class="float-card float-card-b" aria-hidden="true">
+              <span class="float-icon float-icon-green">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m5 13 4 4L19 7" />
+                </svg>
+              </span>
+              <div>
+                <strong>成果已归档</strong>
+                <span>Markdown · 可检索</span>
+              </div>
+            </div>
+          </div>
+
+          <p class="visual-note">界面图为设计稿示意，包含示例内容，非实机截图。</p>
+        </div>
+      </section>
+
+      <section class="section" id="features">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="section-kicker">核心功能</p>
+            <h2>一次收集，一次学习，<br />都留在自己的资料库里。</h2>
+            <p class="section-desc">
+              收藏夹越来越长却想不起名字，学新概念打开十几个标签页仍不知道先看什么——Tiker 减少这些反复整理和查找的工作。
+            </p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="feature-card reveal">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 4h10a2 2 0 0 1 2 2v14l-7-4-7 4V6a2 2 0 0 1 2-2Z" />
+                </svg>
+              </span>
+              <h3>剪藏收藏</h3>
+              <p class="feature-tagline">从标题到用途，AI 补齐检索线索</p>
+              <ul>
+                <li>生成清晰标题与 1–50 字用途简介</li>
+                <li>按语义建议最多三级目录，优先复用已有目录</li>
+                <li>自动补 1–3 个关键词标签，确认前都可编辑</li>
+              </ul>
+            </article>
+
+            <article class="feature-card reveal">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v3" /><path d="m18.4 5.6-2.1 2.1" /><path d="M21 12h-3" /><path d="m18.4 18.4-2.1-2.1" /><path d="M12 21v-3" /><path d="m5.6 18.4 2.1-2.1" /><path d="M3 12h3" /><path d="m5.6 5.6 2.1 2.1" /><circle cx="12" cy="12" r="3.2" />
+                </svg>
+              </span>
+              <h3>AI 探知</h3>
+              <p class="feature-tagline">从一个学习目标，到可阅读、可实践的材料</p>
+              <ul>
+                <li>先澄清主题与已有基础，再检索筛选来源</li>
+                <li>从前置知识到实践应用，安排阅读顺序</li>
+                <li>材料覆盖核心概念、易混点、案例与自测</li>
+              </ul>
+            </article>
+
+            <article class="feature-card reveal">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+                  <path d="M14 3v5h5" /><path d="M9 13h6" /><path d="M9 17h4" />
+                </svg>
+              </span>
+              <h3>文档与搜索</h3>
+              <p class="feature-tagline">学习成果留在自己的资料库</p>
+              <ul>
+                <li>本地编辑 Markdown，管理目录与标签</li>
+                <li>表格、PDF、图片、CSV 等文件预览</li>
+                <li>按目录、标签或关键词找回内容</li>
+              </ul>
+            </article>
+
+            <article class="feature-card reveal">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3 4 6v6c0 4.4 3.4 8.3 8 9 4.6-.7 8-4.6 8-9V6l-8-3Z" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+              </span>
+              <h3>本地与隐私</h3>
+              <p class="feature-tagline">数据默认不离开你的电脑</p>
+              <ul>
+                <li>资料库保存在本机，随开随用</li>
+                <li>模型配置与 API Key 只存本机</li>
+                <li>需要跨设备时，可连接自己的 GitHub 仓库</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-alt" id="highlights">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="section-kicker">亮点</p>
+            <h2>不只是「存下来」，<br />而是「看得懂、用得上」。</h2>
+          </div>
+
+          <div class="showcase">
+            <article class="showcase-row reveal">
+              <div class="showcase-copy">
+                <span class="showcase-index">01 / 收藏</span>
+                <h3>收藏时少做整理，需要时多一点线索</h3>
+                <p>
+                  面对技术文档、开源项目、产品工具和长文章，Tiker 不只记住网址，还回答「它是什么？有什么用？放在哪里合适？」。
+                </p>
+                <ul class="check-list">
+                  <li>AI 建议可以修改，确认前保留草稿，取消不会创建新目录</li>
+                  <li>教程、工具和项目源码分别判断，不因都在 GitHub 就归成一类</li>
+                  <li>主要目录负责归属，标签补充技术、特征与其他用途</li>
+                </ul>
+              </div>
+              <div class="showcase-media">
+                <img src="./assets/collections-library.webp" alt="收藏目录界面：按主题组织链接，用简介和标签补充检索线索" width="1544" height="932" loading="lazy" />
+              </div>
+            </article>
+
+            <article class="showcase-row showcase-row-reverse reveal">
+              <div class="showcase-copy">
+                <span class="showcase-index">02 / 探知</span>
+                <h3>说出想学什么，先建立理解的路径</h3>
+                <p>
+                  直接描述主题、已有基础和困惑，或给一篇文章链接。探知会检索筛选来源、安排渐进顺序，并解释重难点与适用边界。
+                </p>
+                <ul class="check-list">
+                  <li>左侧查看学习步骤、来源与执行进度，右侧阅读生成材料</li>
+                  <li>追问支持排队，也能随时停止当前轮次</li>
+                  <li>材料围绕核心概念、易混点、案例、自测与参考来源展开</li>
+                </ul>
+              </div>
+              <div class="showcase-media">
+                <img src="./assets/explore-materials.webp" alt="探知材料界面：左侧对话与执行进度，右侧阅读概念、原理、应用案例和参考来源" width="1724" height="1032" loading="lazy" />
+              </div>
+            </article>
+
+            <article class="showcase-row reveal">
+              <div class="showcase-copy">
+                <span class="showcase-index">03 / 文档</span>
+                <h3>把学到的东西，留在自己的资料库</h3>
+                <p>
+                  收藏保留入口，探知梳理知识，文档承接笔记与归档材料。同一阅读空间里查看目录、正文与文章结构。
+                </p>
+                <ul class="check-list">
+                  <li>学习材料核对后可归档为 Markdown，纳入文档资料库</li>
+                  <li>支持表格、文件预览与本地编辑</li>
+                  <li>通过搜索，把过去的积累重新找回来</li>
+                </ul>
+              </div>
+              <div class="showcase-media">
+                <img src="./assets/document-reader.webp" alt="文档阅读界面：资料目录、正文与文章目录放在同一阅读空间" width="1544" height="932" loading="lazy" />
+              </div>
+            </article>
+          </div>
+
+          <div class="insight-grid">
+            <figure class="insight reveal">
+              <img src="./assets/collections-confirm.webp" alt="确认收藏界面：检查 AI 建议的目录、标题、简介和标签后再保存" width="1544" height="932" loading="lazy" />
+              <figcaption>
+                <strong>先检查，再确认</strong>
+                <span>标题、简介、目录和标签都能修改，AI 只是建议。</span>
+              </figcaption>
+            </figure>
+            <figure class="insight reveal">
+              <img src="./assets/explore-practice.webp" alt="探知实践示例：用最小知识问答流程串联步骤、教学伪代码和验证方法" width="1724" height="1032" loading="lazy" />
+              <figcaption>
+                <strong>从看懂概念，到知道怎么用</strong>
+                <span>用贯穿案例与实践步骤，把零散知识串成一次完整应用。</span>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="workflow">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="section-kicker">使用方式</p>
+            <h2>一条顺下来的流程，<br />不用在工具之间来回搬运。</h2>
+          </div>
+
+          <ol class="flow">
+            <li class="flow-step reveal">
+              <span class="flow-num">1</span>
+              <h3>收集</h3>
+              <p>浏览网页时通过 Chrome / Edge 扩展或右键唤起 Tiker，后台自动整理。</p>
+            </li>
+            <li class="flow-step reveal">
+              <span class="flow-num">2</span>
+              <h3>整理</h3>
+              <p>核对 AI 建议的标题、用途、目录与标签，确认后进入收藏，也可按状态筛选、重试。</p>
+            </li>
+            <li class="flow-step reveal">
+              <span class="flow-num">3</span>
+              <h3>学习</h3>
+              <p>把想学的主题交给探知，跟着材料阅读、追问，直到难点讲清楚。</p>
+            </li>
+            <li class="flow-step reveal">
+              <span class="flow-num">4</span>
+              <h3>归档</h3>
+              <p>把学到的内容存为 Markdown 文档，此后用搜索随时找回。</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section section-dark" id="download">
+        <div class="container">
+          <div class="download-head reveal">
+            <p class="section-kicker section-kicker-light">下载</p>
+            <h2>把 Tiker 装进你的桌面。</h2>
+            <p>当前源码版本 0.1.0，首个开发版本。安装包以 GitHub Releases 的实际附件为准。</p>
+          </div>
+
+          <div class="download-grid">
+            <article class="download-card reveal">
+              <div class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M16.36 12.9c0-2.2 1.8-3.26 1.88-3.31-1.02-1.5-2.62-1.7-3.19-1.72-1.36-.14-2.65.8-3.34.8-.7 0-1.76-.78-2.89-.76-1.49.02-2.86.86-3.63 2.2-1.55 2.69-.4 6.67 1.11 8.85.74 1.07 1.62 2.26 2.77 2.22 1.11-.05 1.53-.72 2.87-.72s1.72.72 2.9.7c1.2-.02 1.96-1.08 2.69-2.15.85-1.23 1.2-2.42 1.22-2.48-.03-.01-2.35-.9-2.39-3.63ZM14.2 6.3c.6-.74 1.02-1.76.9-2.78-.87.04-1.93.58-2.56 1.31-.56.65-1.05 1.7-.92 2.7.97.07 1.97-.49 2.58-1.23Z" />
+                </svg>
+              </div>
+              <h3>macOS</h3>
+              <p class="platform-sub">Apple Silicon / Intel · DMG、App</p>
+              <a class="button button-light" href="https://github.com/ramiro-qq/tiker-app/releases" target="_blank" rel="noreferrer">前往下载</a>
+              <p class="platform-note">正式签名、公证与两种架构验收以发行记录为准。</p>
+            </article>
+
+            <article class="download-card reveal">
+              <div class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M3 5.6 10.4 4.5v7.1H3V5.6Zm0 12.8 7.4 1.1v-6.6H3v5.5Zm8.5 1.3L21 21V12.9h-9.5v6.8Zm0-15.4v7.3H21V3l-9.5 1.3Z" />
+                </svg>
+              </div>
+              <h3>Windows</h3>
+              <p class="platform-sub">x64 · NSIS、MSI</p>
+              <a class="button button-light" href="https://github.com/ramiro-qq/tiker-app/releases" target="_blank" rel="noreferrer">前往下载</a>
+              <p class="platform-note">提供构建流程，安装包随 Releases 发布。</p>
+            </article>
+
+            <article class="download-card reveal">
+              <div class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2c-2.2 0-3.9 1.5-4.4 3.5-.6 0-1.3.1-1.9.3C3.6 6.6 2 8.9 2 11.4c0 1.2.4 2.4 1 3.4-.4.9-.4 2 0 2.9.3.7.9 1.3 1.6 1.6.2 1.8 1.7 3.2 3.6 3.2.6 0 1.2-.1 1.7-.4.5.3 1.1.4 1.7.4v-2.1c-.8 0-1.5-.4-1.9-1h-1c-.9 0-1.7-.6-1.9-1.4l-.2-.7-.7-.3c-.3-.1-.6-.4-.7-.7-.2-.5-.2-1 0-1.4l.3-.6-.3-.6c-.4-.8-.6-1.6-.6-2.4 0-1.5 1-2.9 2.4-3.3.4-.1.8-.2 1.2-.2h.9l.4-.8C11 4.4 11.5 4.1 12 4.1V2Z" />
+                  <path d="M22 11.4c0-2.5-1.6-4.8-3.7-5.6-.6-.2-1.3-.3-1.9-.3-.5-2-2.2-3.5-4.4-3.5v2.1c.5 0 1 .3 1.2.7l.4.8h.9c.4 0 .8.1 1.2.2 1.4.4 2.4 1.8 2.4 3.3 0 .8-.2 1.6-.6 2.4l-.3.6.3.6c.2.4.2.9 0 1.4-.1.3-.4.6-.7.7l-.7.3-.2.7c-.2.8-1 1.4-1.9 1.4h-1c-.4.6-1.1 1-1.9 1v2.1c.6 0 1.2-.1 1.7-.4.5.3 1.1.4 1.7.4 1.9 0 3.4-1.4 3.6-3.2.7-.3 1.3-.9 1.6-1.6.4-.9.4-2 0-2.9.6-1 1-2.2 1-3.4Z" />
+                </svg>
+              </div>
+              <h3>Linux</h3>
+              <p class="platform-sub">x64 · AppImage、deb</p>
+              <a class="button button-light" href="https://github.com/ramiro-qq/tiker-app/releases" target="_blank" rel="noreferrer">前往下载</a>
+              <p class="platform-note">提供构建流程，安装包随 Releases 发布。</p>
+            </article>
+          </div>
+
+          <div class="download-foot reveal">
+            <p>应用尚未集成自动更新。升级前请先备份资料库与本机配置，下载新版本手动安装。</p>
+            <div class="download-links">
+              <a class="button button-primary" href="https://github.com/ramiro-qq/tiker-app/releases" target="_blank" rel="noreferrer">全部版本与安装包</a>
+              <a class="ghost-link ghost-link-light" href="https://github.com/ramiro-qq/tiker-app" target="_blank" rel="noreferrer">查看源码</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="faq">
+        <div class="container faq-container">
+          <div class="section-head reveal">
+            <p class="section-kicker">常见问题</p>
+            <h2>开始之前，你可能想知道。</h2>
+          </div>
+
+          <div class="faq-list">
+            <details class="faq-item reveal">
+              <summary>我的资料会被上传到云端吗？<span class="faq-icon" aria-hidden="true"></span></summary>
+              <p>
+                资料库与模型配置默认保存在本机。AI 操作会把相关的问题、网页或资料内容发送给你选定的模型服务商，因此请确认目标服务与内容范围；只有在主动连接自己的 GitHub 仓库时，才会同步所选资料库内容。
+              </p>
+            </details>
+            <details class="faq-item reveal">
+              <summary>需要自己准备模型吗？<span class="faq-icon" aria-hidden="true"></span></summary>
+              <p>
+                需要。在「设置 → 模型配置」添加并测试模型，支持 OpenAI、DeepSeek、通义千问、Ollama 以及自定义 OpenAI 兼容接口。Ollama 可以不填密钥，应用不预置演示密钥。
+              </p>
+            </details>
+            <details class="faq-item reveal">
+              <summary>收藏会保存网页全文吗？<span class="faq-icon" aria-hidden="true"></span></summary>
+              <p>
+                收藏整理的是链接元信息——标题、用途简介、目录与标签，不保存网页全文离线存档，也不保证来源网页永久可用。需要留存的内容可以归档为文档。
+              </p>
+            </details>
+            <details class="faq-item reveal">
+              <summary>支持哪些平台？<span class="faq-icon" aria-hidden="true"></span></summary>
+              <p>
+                macOS（Apple Silicon / Intel）、Windows x64 与 Linux x64 均提供构建流程。安装包与平台验收状态以 GitHub Releases 的实际附件和发行记录为准。
+              </p>
+            </details>
+            <details class="faq-item reveal">
+              <summary>如何升级，会不会丢数据？<span class="faq-icon" aria-hidden="true"></span></summary>
+              <p>
+                当前版本尚未集成自动更新。升级前请按存储布局备份资料库与本机配置，下载新版本手动安装；保留应用标识 com.ai.reader.desktop，可避免升级后丢失已有目录关联。
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="final-cta">
+        <div class="container final-cta-inner reveal">
+          <img src="./assets/brand-mark.svg" alt="" width="40" height="40" />
+          <h2>从今天开始，<br />让收藏真正被用起来。</h2>
+          <p>免费下载，数据留在本机，模型由你选择。</p>
+          <div class="hero-cta">
+            <a class="button button-primary" href="#download">下载 Tiker</a>
+            <a class="button button-ghost" href="https://github.com/ramiro-qq/tiker-app" target="_blank" rel="noreferrer">在 GitHub 上查看</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <a class="brand" href="#top">
+            <img src="./assets/brand-mark.svg" alt="" width="24" height="24" />
+            <span>Tiker</span>
+          </a>
+          <p>本地资料管理与 AI 学习桌面应用。</p>
+        </div>
+        <nav class="footer-links" aria-label="页脚导航">
+          <a href="#features">功能</a>
+          <a href="#highlights">亮点</a>
+          <a href="#download">下载</a>
+          <a href="#faq">常见问题</a>
+          <a href="https://github.com/ramiro-qq/tiker-app" target="_blank" rel="noreferrer">GitHub</a>
+        </nav>
+      </div>
+      <div class="container footer-bottom">
+        <span>© 2026 Tiker</span>
+        <span>界面图为设计稿示意，不是实机运行截图。</span>
+      </div>
+    </footer>
+
+    <script src="./main.js"></script>
+  </body>
+</html>

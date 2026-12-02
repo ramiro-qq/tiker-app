@@ -2,14 +2,14 @@
 
 ## 环境与启动
 
-使用 Node.js 22.18+（建议 24 LTS）、npm 和 Rust stable，先安装 [Tauri 平台依赖](https://v2.tauri.app/start/prerequisites/)。Linux 构建还需要 DBus / Secret Service 开发库。
+使用 Node.js 22.23+（建议 24 LTS）、npm 和 Rust stable，先安装 [Tauri 平台依赖](https://v2.tauri.app/start/prerequisites/)。Linux 构建还需要 DBus / Secret Service 开发库。
 
 ```sh
 npm ci
 npm run tauri dev
 ```
 
-仅前端预览使用 `npm run dev`；生产构建使用 `npm run tauri build`。依赖锁文件 `package-lock.json` 与 `src-tauri/Cargo.lock` 随源码提交。
+仅前端预览使用 `npm run dev`；生产构建使用 `npm run tauri build`。依赖锁文件 `package-lock.json`、`agent-runtime/package-lock.json` 与 `src-tauri/Cargo.lock` 随源码提交。`npm ci` 会安装锁定的探知运行时依赖，Tauri 开发/构建自动准备匹配当前架构的 Node 与独立 JS；跨架构构建需在目标架构的原生主机执行。
 
 ## 目录
 
@@ -17,6 +17,7 @@ npm run tauri dev
 | --- | --- |
 | `src/features/` | 搜索、探知、收藏、文档与设置界面 |
 | `src/shared/agent/` | 前端 Agent 合约与执行状态 |
+| `agent-runtime/` | LangChain / LangGraph 探知运行时、工作流、Skill 与证据存储 |
 | `src-tauri/src/` | Rust 存储、模型、同步、文件和 Agent 能力 |
 | `browser-extension/` | Chrome / Edge Manifest V3 扩展 |
 | `scripts/` | 资源生成、检查与测试 |
@@ -36,7 +37,7 @@ npm run build
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 ```
 
-按修改范围选择 `test:github`、`test:sync`、`test:agent`、`test:extension`、`test:preview`、`test:editor`、`test:search`、`test:search-ui` 等 package.json 中的测试；完整脚本见 package.json。网络测试、模型调用和真实 GitHub 授权必须单独记录，不用模拟结果代替真实验收。
+按修改范围选择 `test:github`、`test:sync`、`test:agent`、`test:explore`、`test:extension`、`test:preview`、`test:editor`、`test:search`、`test:search-ui` 等 package.json 中的测试；完整脚本见 package.json。网络测试、模型调用和真实 GitHub 授权必须单独记录，不用模拟结果代替真实验收。
 
 界面修改遵守 [AGENTS.md](AGENTS.md)：保留固定导航及插件入口；禁止 outline 或模拟焦点外框；使用控件自身背景、文字、图标或现有输入边框颜色表示焦点。需检查鼠标点击、Tab、弹框自动聚焦时的计算样式和键盘行为。
 

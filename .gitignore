@@ -46,6 +46,18 @@ docs/superpowers/
 docs/design-qa/
 docs/collection-review/
 
+# Machine-local agent skill links (not application runtime Skills)
+/.claude/
+/.codebuddy/
+/.codex/
+/.copilot/
+/.dsh/
+/.gemini/
+/.hermes/
+/.kiro/
+/.opencode/
+/.trae-cn/
+
 # Environment and signing credentials (safe examples remain versioned)
 .env
 .env.*
@@ -80,3 +92,7 @@ archive-migration.json
 *.sqlite-*
 /backups/
 /data/
+
+# Generated bundled Explore runtime
+/src-tauri/binaries/tiker-node-*
+/src-tauri/agent-runtime/

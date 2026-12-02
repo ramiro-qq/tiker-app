@@ -1,6 +1,6 @@
 # 配置与业务数据存储布局
 
-更新日期：2026-11-20，依据当前 Rust/React 读写实现。当前采用 JSON、普通文件及 WebView localStorage，没有 SQLite 或项目自建云数据库。以下是存储协议说明，不包含用户真实凭据或资料内容。
+更新日期：2026-11-26，依据当前 Rust/React 与探知 sidecar 读写实现。主要业务使用 JSON、普通文件及 WebView localStorage，探知 V2 使用本地 SQLite 保存工作流恢复状态；没有项目自建云数据库。以下是存储协议说明，不包含用户真实凭据或资料内容。
 
 ## 本机配置
 
@@ -12,6 +12,7 @@ macOS 的应用配置目录和数据目录当前均为 `~/Library/Application Su
 | `model.json` | 模型列表、接口、模型名称、状态、默认模型及每个模型的 `apiKey` | 整个文件仅本机，不参与内容同步或未来配置同步 |
 | `sync-config.json` | 同步连接、渠道、GitHub 账号、Token、当前仓库选择、自动同步等待时间 | 整个文件仅本机。当前只实现 GitHub；连接数组为未来渠道扩展预留结构 |
 | `clips.json` 的 `settings` | 剪藏提取使用的本机 modelId 和提示词 | 当前仍与任务队列同文件；不整文件上传，不属于本次拆分范围 |
+| `explore/skills/`、`explore/taxonomy.json` | 学习 Skill 注册表、用户导入版本及知识类型；按应用共享 | 本机，不参与现有内容同步 |
 | localStorage `tiker.learning.preferences.v1` | 探知本机模型选择 | 本机偏好；旧要求描述不继续使用 |
 | 源码 `src-tauri/github-config.json` | OAuth App 的公开 Client ID | 工程配置，可随源码维护；不含用户 Token 或 Client Secret |
 
@@ -26,6 +27,9 @@ macOS 的应用配置目录和数据目录当前均为 `~/Library/Application Su
 | 位置（相对资料库根目录） | 内容及作用 |
 | --- | --- |
 | `.tiker/content.json` | 主要业务快照。顶层为 `libraryId/revision/library/learning`；`library` 保存目录树、文档正文、标签、收藏、排序、附件引用等；`learning` 保存探知会话、消息、生成材料、来源和工作进度 |
+| `.tiker/explore/workflow.md`、`workflow.initial.md`、`workflows/` | 当前学习工作流、独立初始模板与历史版本；按库隔离，可重置/撤销 |
+| `.tiker/explore/memory.md`、`memory.md.bak` | 本地纠错规则与有效备份，最多 64 KiB / 128 条 |
+| `.tiker/explore/state.sqlite`、`runs/` | 图恢复、工具缓存、发布回执、来源原文、知识点证据台账和复核记录；不参与现有内容同步 |
 | `.tiker/archives.json` | 已归档剪藏记录及分类，包括正文、摘要、标签、笔记、URL 等；切换资料库后按库加载 |
 | 普通目录中的 `.md` 等文件 | 已归档或导出的实际文件。探知归档生成 Markdown；受管理的 Markdown 编辑支持检测外部修改并写回源文件 |
 | `.tiker/objects/<内容哈希>` | 内容同步准备/下载的附件对象。不是所有本地导入附件都会立即复制到这里 |

@@ -1,4 +1,5 @@
 mod agent;
+mod explore;
 mod browser_clipper;
 mod clip_tasks;
 mod content_store;
@@ -7,6 +8,7 @@ mod file_preview;
 mod github_client;
 mod learning;
 mod models;
+mod quick_read;
 mod sync_config;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -512,6 +514,7 @@ pub fn run() {
         .manage(Mutex::new(browser_clipper::ClipperState::default()))
         .manage(clip_tasks::ClipTasks::default())
         .manage(models::ModelState::default())
+        .manage(explore::ExploreState::default())
         .setup(|app| {
             file_preview::setup(app.handle()).map_err(std::io::Error::other)?;
             browser_clipper::setup(app.handle())?;
@@ -539,6 +542,7 @@ pub fn run() {
             }
         })
         .manage(learning::LearningState::default())
+        .manage(quick_read::QuickReadState::default())
         .invoke_handler(tauri::generate_handler![
             content_sync::sync_exclude_attachment,
             content_sync::sync_history,
@@ -552,6 +556,12 @@ pub fn run() {
             content_sync::sync_resolve,
             content_store::content_load,
             content_store::content_save,
+            explore::explore_run,
+            explore::explore_cancel,
+            explore::explore_config,
+            explore::explore_pick_skill,
+            quick_read::quick_read_analyze,
+            quick_read::quick_read_cancel,
             learning::learning_cancel,
             learning::learning_intent,
             learning::learning_research,

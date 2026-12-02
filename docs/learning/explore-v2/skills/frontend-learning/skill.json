@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "frontend-learning",
+  "version": "1.0.0",
+  "kind": "domain",
+  "tags": ["frontend"],
+  "priority": 50,
+  "requiredTools": ["search_web", "fetch_page", "read_github", "get_evidence"],
+  "sourcePolicy": {
+    "preferPrimarySources": true,
+    "preferredDomains": ["developer.mozilla.org", "react.dev", "vuejs.org", "vite.dev", "pnpm.io", "github.com", "juejin.cn"],
+    "blockedDomains": [],
+    "communityEvidenceRole": "examples_and_explanations"
+  },
+  "resources": []
+}

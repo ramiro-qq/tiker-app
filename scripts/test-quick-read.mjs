@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validateArticleInput } from '../src/features/quickRead/input.ts';
+
+test('accepts article text and a complete public web URL', () => {
+  assert.equal(validateArticleInput('一篇介绍番茄种植的文章。'), '');
+  assert.equal(validateArticleInput(' https://example.com/article?q=1 '), '');
+  assert.equal(validateArticleInput('正文中包含 https://example.com 的引用'), '');
+});
+test('rejects empty, oversized and unsupported URL input before submitting', () => {
+  assert.match(validateArticleInput('  '), /输入/);
+  assert.match(validateArticleInput('文'.repeat(80001)), /80,000/);
+  assert.match(validateArticleInput('file:///etc/passwd'), /HTTP/);
+  assert.match(validateArticleInput('https://'), /有效/);
+});
+
+const { createArticleDocument, conversationWidth } = await import('../src/features/quickRead/document.ts');
+test('only complete nonempty results become downloadable Markdown documents', async () => {
+  assert.throws(() => createArticleDocument({ markdown: '  ', title: '空文章', sourceUrl: null, characters: 1 }), /完整/);
+  const doc = createArticleDocument({markdown: '# 文章主旨\n\n重点内容',title:'粘贴的文章',sourceUrl:null,characters:20});
+  assert.equal(doc.name, '文章主旨.md');
+  assert.equal(await doc.file.text(), '# 文章主旨\n\n重点内容');
+  assert.equal(doc.file.type, 'text/markdown;charset=utf-8');
+});
+test('resizing reserves space for both conversation and article', () => {
+  assert.equal(conversationWidth(100, 1200), 360);
+  assert.equal(conversationWidth(1000, 1200), 800);
+  assert.equal(conversationWidth(520, 1200), 520);
+});
+
+const { encodeSessions, decodeSessions } = await import('../src/features/quickRead/sessions.ts');
+test('saved conversations restore downloadable documents and interrupt unfinished turns', async () => {
+  const document = createArticleDocument({ markdown: '# 已保存的文章\n\n要点', title: '文章', sourceUrl: 'https://example.com', characters: 20 });
+  const store = { activeId: 's1', sessions: [{ id: 's1', title: '文章', updatedAt: 100, turns: [
+    { id: 't1', input: '文章内容', state: 'ready', phase: '完成', document },
+    { id: 't2', input: '另一个链接', state: 'running', phase: '读取中' },
+  ] }] };
+  const restored = decodeSessions(encodeSessions(store));
+  assert.equal(restored.activeId, 's1');
+  assert.equal(await restored.sessions[0].turns[0].document.file.text(), document.markdown);
+  assert.equal(restored.sessions[0].turns[1].state, 'stopped');
+  assert.match(restored.sessions[0].turns[1].phase, /中断/);
+});
+test('unreadable session storage is rejected so it cannot silently replace history', () => {
+  assert.deepEqual(decodeSessions(null), { activeId: null, sessions: [] });
+  assert.throws(() => decodeSessions('{broken'));
+  assert.throws(() => decodeSessions('{"sessions":[{"id":"x"}]}'));
+  assert.throws(() => decodeSessions('{"version":2,"sessions":[],"activeId":null}'));
+});

@@ -331,28 +331,70 @@ pub(crate) async fn search_candidates(
     );
     links
 }
+pub(crate) struct SearchCandidates {
+    pub(crate) links: Vec<(String, String)>,
+    pub(crate) provider: Option<&'static str>,
+    pub(crate) fallback: bool,
+    pub(crate) reason: Option<String>,
+}
 pub(crate) async fn search_candidates_inner(
     client: &reqwest::Client,
     query: &str,
 ) -> Vec<(String, String)> {
-    let mut search = reqwest::Url::parse("https://html.duckduckgo.com/html/").unwrap();
-    search.query_pairs_mut().append_pair("q", query);
-    let links = fetch(client, search)
-        .await
-        .map(|(h, _)| search_links(&h))
-        .unwrap_or_default();
-    if !links.is_empty() {
-        return links;
+    search_with_provenance(client, query, None).await.links
+}
+pub(crate) async fn search_with_provenance(
+    client: &reqwest::Client,
+    query: &str,
+    preferred: Option<&str>,
+) -> SearchCandidates {
+    let providers = if preferred == Some("bing") {
+        ["bing", "duckduckgo"]
+    } else {
+        ["duckduckgo", "bing"]
+    };
+    let mut failures = Vec::new();
+    for (attempt, provider) in providers.into_iter().enumerate() {
+        let endpoint = if provider == "bing" {
+            "https://www.bing.com/search"
+        } else {
+            "https://html.duckduckgo.com/html/"
+        };
+        let mut url = reqwest::Url::parse(endpoint).unwrap();
+        if provider == "bing" {
+            url.query_pairs_mut().append_pair("format", "rss");
+        }
+        url.query_pairs_mut().append_pair("q", query);
+        let result = fetch(client, url).await;
+        let links = match result {
+            Ok((body, _)) => {
+                if provider == "bing" {
+                    rss_links(&body)
+                } else {
+                    search_links(&body)
+                }
+            }
+            Err(error) => {
+                failures.push(format!("{provider}: {error}"));
+                continue;
+            }
+        };
+        if !links.is_empty() {
+            return SearchCandidates {
+                links,
+                provider: Some(provider),
+                fallback: attempt > 0,
+                reason: (!failures.is_empty()).then(|| failures.join("；")),
+            };
+        }
+        failures.push(format!("{provider}: 未返回候选链接"));
     }
-    let mut fallback = reqwest::Url::parse("https://www.bing.com/search").unwrap();
-    fallback
-        .query_pairs_mut()
-        .append_pair("format", "rss")
-        .append_pair("q", query);
-    fetch(client, fallback)
-        .await
-        .map(|(h, _)| rss_links(&h))
-        .unwrap_or_default()
+    SearchCandidates {
+        links: Vec::new(),
+        provider: None,
+        fallback: true,
+        reason: Some(failures.join("；")),
+    }
 }
 // Search rank is only a candidate signal. Keep alternatives and prefer teaching
 // content over dictionary/navigation results, then validate actual page bodies.

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import brandMark from '../assets/brand-mark.svg';
 import './Plugins.css';
+import ExploreManagement from './explore/ExploreManagement';
 
 export default function Plugins() {
   const [busy, setBusy] = useState(false);
@@ -32,6 +33,7 @@ export default function Plugins() {
         </button>
       </section>
       {error && <p className="plugins-error" role="alert">{error}</p>}
+      <ExploreManagement />
       <section className="plugins-install" aria-labelledby="plugins-install-title">
         <h2 id="plugins-install-title">安装步骤</h2>
         <ol className="plugins-steps">

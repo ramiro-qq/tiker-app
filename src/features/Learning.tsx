@@ -1,7 +1,7 @@
+import Composer from "./learning/Composer";
 import { availableAgentModels, selectAgentModel } from "../shared/agent/modelPolicy";
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from "react";
 import {
-  ArrowUp,
   ArrowUpRight,
   Bot,
   Sparkles,
@@ -9,24 +9,24 @@ import {
   Plus,
   Archive,
   FileText,
-  ChevronDown,
   ListOrdered,
   CircleCheck,
   LoaderCircle,
   CircleAlert,
   X,
   Trash2,
-  Square,
   ArrowUpToLine,
 } from "lucide-react";
 import { materialHtml as html } from "./learning/materialHtml";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import Trace from "./learning/Trace";
-import { applyGenerationEvent, settleDrafts } from "./learning/generation";
+import { settleDrafts } from "./learning/generation";
 import { conversationTrace } from "./learning/conversation";
 import { createTrace, updateTrace, finishTrace, type TraceRun, type ProgressEvent } from "../shared/agent/progress";
 import { learning } from "../services/learning";
+import { exploreAgent } from "../shared/agent/explore";
+import { applyExploreResult } from "./learning/exploreResult";
 import {
   message,
   newSession,
@@ -37,6 +37,7 @@ import {
   canAdvanceQueue,
   type MaterialPreview,
   markArchivedFile,
+  type ExploreRunInfo,
   type LearningSession,
   type LearningStore,
   type Material,
@@ -74,7 +75,17 @@ const topics = [
     "从 Embedding 开始，理解语义相似度。",
   ],
 ];
-const placeholder = "说说想学的知识、已有基础，或遇到的困惑…";
+function ExploreMetadata({ run, sources, pending = false }: { run?: ExploreRunInfo; sources: number; pending?: boolean }) {
+  if (!run) return <p className="tz-material-meta"><small>旧流程生成</small></p>;
+  const details = [
+    pending ? '本轮待补充' : '探知 V2 已发布',
+    run.primaryTagId && `知识类型 ${run.primaryTagId}`,
+    run.skillIds?.length && `Skill ${run.skillIds.join('、')}`,
+    run.workflowVersion != null && `工作流版本 ${run.workflowVersion}`,
+    `已读取 ${sources} 份来源`,
+  ];
+  return <p className="tz-material-meta"><small>{details.filter(Boolean).join(' · ')}</small></p>;
+}
 function readLibrary(): LibraryNode[] {
   const raw = JSON.stringify(content.library());
   if (!raw) return [];
@@ -105,99 +116,6 @@ function folderPath(nodes: LibraryNode[], id: string): string[] {
     current = node.parentId ?? "";
   }
   return path;
-}
-function Composer({
-  value,
-  setValue,
-  onSend,
-  busy,
-  onStop,
-  modelId,
-  availableModels,
-  modelsLoading,
-  modelError,
-  onSelectModel,
-  onRefreshModels,
-  home = false,
-  inputRef,
-}: {
-  value: string;
-  setValue: (v: string) => void;
-  onSend: () => void;
-  busy: boolean;
-  onStop?: () => void;
-  modelId: string | null;
-  availableModels: ModelSettings[];
-  modelsLoading: boolean;
-  modelError: string;
-  onSelectModel: (id: string) => void;
-  onRefreshModels: () => void;
-  home?: boolean;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
-}) {
-  return (
-    <form
-      className={`tz-composer${home ? " home-composer" : ""}`}
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSend();
-      }}
-    >
-      <textarea
-        ref={inputRef}
-        aria-label="学习问题"
-        placeholder={home ? placeholder : "继续提问，或补充你想了解的细节…"}
-        value={value}
-        maxLength={4000}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            onSend();
-          }
-        }}
-      />
-      {modelError && <p className="tz-model-error" role="alert">{modelError}</p>}
-      <div>
-        <span className="tz-send-hint">Ctrl + Enter 发送</span>
-        <label className="tz-model-picker">
-          <Sparkles className="tz-model-icon" size={14} aria-hidden="true" />
-          <select aria-label="探知模型" value={modelId ?? ""}
-            title={availableModels.find((model) => model.id === modelId)?.name ?? "请在设置模块中添加自定义模型"}
-            disabled={modelsLoading || availableModels.length === 0}
-            onFocus={onRefreshModels}
-            onChange={(e) => onSelectModel(e.target.value)}>
-            {!modelId && <option value="" disabled>{modelsLoading ? "正在读取模型…" : availableModels.length ? "请选择模型" : "暂无自定义模型"}</option>}
-            {modelId && !availableModels.some((model) => model.id === modelId) &&
-              <option value={modelId} disabled>模型已不可用</option>}
-            {availableModels.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-          </select>
-          <ChevronDown size={14} aria-hidden="true" />
-        </label>
-        {busy && (
-          <button
-            type="button"
-            className="tz-stop"
-            aria-label="停止当前任务"
-            title="停止当前任务，保留排队问题"
-            onClick={onStop}
-          >
-            <Square size={14} fill="currentColor" />
-          </button>
-        )}
-        {(!busy || !!value.trim()) && <button
-          type="submit"
-          className="tz-send"
-          aria-label={busy ? "加入队列" : "开始探索"}
-          title="发送学习问题（Ctrl + Enter）"
-          aria-keyshortcuts="Control+Enter"
-          disabled={!value.trim() || !availableModels.some((model) => model.id === modelId)}
-        >
-          <ArrowUp size={18} />
-        </button>}
-      </div>
-    </form>
-  );
 }
 export default function Learning({
   visible,
@@ -510,13 +428,11 @@ export default function Learning({
     const onProgress = (event: ProgressEvent) => {
       if (!mounted.current || signal.aborted || !running.current.isCurrent(id, signal) || content.getSnapshot().data.libraryId !== runLibraryId) return;
       setTraces(previous => ({ ...previous, [id]: (previous[id] ?? []).map(run => run.id === traceId ? updateTrace(run, event) : run) }));
-      if (event.kind === 'material' || event.kind === 'response') {
-        patch(id, session => applyGenerationEvent(session, event, responseId));
-        const session = current.current.sessions.find(session => session.id === id);
-        if (event.kind === 'material' && session?.files.length && current.current.activeId === id) {
-          setPreview(previous => previous?.sessionId === id ? previous : {sessionId:id,fileId:session.files[0].id});
-        }
+      // V2 drafts stay in the runtime until evidence and review gates pass.
+      if (event.id === 'research' || event.id.startsWith('search:') || event.id.startsWith('fetch:')) {
+        patch(id, session => ({ ...session, status: 'research', stage: 1 }));
       }
+
     };
     let outcome: TraceRun['state'] = 'done';
     const check = () => {
@@ -539,115 +455,31 @@ export default function Learning({
       error: "",
     }));
     try {
-      let snapshot = current.current.sessions.find((s) => s.id === id)!;
-      const intent = await learning.intent(
-        text,
-        snapshot.files.length || snapshot.archivedCount ? snapshot.title : "",
-        snapshot.messages.slice(-16),
-        signal,
-        options,
-        onProgress,
-      );
+      const snapshot = current.current.sessions.find((s) => s.id === id)!;
+      const intro = message('assistant', '我会先确认知识类型，按匹配的 Skill 调研原始资料，核对证据后逐章编写。');
+      update(s => ({ ...s, messages: [...s.messages, intro] }));
+      setTraces(previous => ({ ...previous, [id]: (previous[id] ?? []).map(run => run.id === traceId ? { ...run, summaryMessageId: intro.id } : run) }));
+      const result = await exploreAgent.run({
+        sessionId: id, text, topic: snapshot.files.length || snapshot.archivedCount ? snapshot.title : '',
+        messages: snapshot.messages.slice(-16), modelId: options.modelId,
+        sourceUrls: options.sourceUrls, previousFiles: snapshot.files,
+        expectedLibraryId: runLibraryId, turnId: anchorId,
+      }, signal, onProgress);
       check();
-      update(s => ({ ...s, sourceUrls: intent.seedUrls }));
-      options.sourceUrls = intent.seedUrls;
-      if (intent.kind !== "learning") {
-        update((s) => ({
-          ...s,
-          title:
-            s.files.length || s.archivedCount
-              ? s.title
-              : intent.title || s.title,
-          status:
-            intent.kind === "new_topic"
-              ? "topic"
-              : intent.kind === "clarify"
-                ? "clarify"
-                : "outside",
-          pending: text,
-          pendingTitle: intent.title,
-          messages: [
-            ...s.messages,
-            message(
-              "assistant",
-              intent.kind === "outside"
-                ? "我可以帮你理解知识、研究资料和整理学习笔记，暂不提供预订、发送或业务代办服务。\n如果想学习某个原理或方法，可以告诉我你想弄懂什么。"
-                : intent.kind === "new_topic"
-                  ? `这是一个新的学习主题。建议单独创建学习任务，当前 ${s.title.split("：")[0]} 材料会保留。`
-                  : intent.reply ||
-                    "你希望重点学习哪个知识点？也可以补充已有基础和想解决的问题。",
-            ),
-          ],
-        }));
-        return;
+      update(session => applyExploreResult(session, result, responseId));
+      if (result.status === 'ready' && result.runId) {
+        await content.flush();
+        check();
+        const persisted = content.learning().sessions.find(session => session.id === id);
+        if (persisted?.explore?.runId !== result.runId) throw new Error('材料尚未保存，已保留运行回执，请重试保存。');
+        try { await exploreAgent.acknowledge(id, result.runId, anchorId); }
+        catch { setFeedback('材料已保存，运行回执确认待重试；再次重试本轮会复用已完成材料。'); }
       }
-      update((s) => ({
-        ...s,
-        title:
-          s.files.length || s.archivedCount ? s.title : intent.title || s.title,
-        status: "research",
-        stage: 0,
-        messages: [
-          ...s.messages,
-          message(
-            "assistant",
-            intent.reply ||
-              "我会先梳理学习目标，检索相关资料，再整理概念、案例与练习。",
-          ),
-        ],
-      }));
-      // Keep the process mounted at its question so manual disclosure survives new progress.
-      const intro = current.current.sessions.find(s => s.id === id)?.messages.slice(-1)[0];
-      if (intro) setTraces(previous => ({ ...previous, [id]: (previous[id] ?? []).map(run => run.id === traceId ? { ...run, summaryMessageId: intro.id } : run) }));
-      update((s) => ({ ...s, stage: 1 }));
-      const research = await learning.research(
-        intent.query || intent.title || text,
-        intent.seedUrls,
-        snapshot.messages.slice(-16),
-        signal,
-        options,
-        onProgress,
-      );
-      check();
-      update((s) => ({ ...s, stage: 2, sources: research.sources }));
-      snapshot = current.current.sessions.find((s) => s.id === id)!;
-      const generated = await learning.generate(
-        snapshot.title,
-        snapshot.messages.slice(-16),
-        research.sources,
-        snapshot.files,
-        research.warning,
-        research.plan,
-        signal,
-        options,
-        onProgress,
-      );
-      check();
-      update((s) => {
-        const files = generated.files.map((file) => ({
-          ...file,
-          status: "ready" as const,
-          id:
-            s.files.find(
-              (old) => old.name === file.name,
-            )?.id ?? crypto.randomUUID(),
-        }));
-        const selectedName = s.files.find((f) => f.id === s.selectedId)?.name;
-        return {
-          ...s,
-          status: "ready",
-          files,
-          selectedId: files.find((f) => f.name === selectedName)?.id ?? null,
-          messages: s.messages.some(m => m.id === responseId)
-            ? s.messages.map(m => m.id === responseId ? {...m,text:generated.reply} : m)
-            : [...s.messages, {...message("assistant", generated.reply),id:responseId}],
-          error: "",
-        };
-      });
       const completed = current.current.sessions.find(s => s.id === id);
-      if (current.current.activeId === id && completed?.files.length) {
-        setPreview({sessionId: id, fileId: completed.selectedId ?? completed.files[0].id});
+      if (result.status === 'ready' && current.current.activeId === id && completed?.files.length) {
+        setPreview({ sessionId: id, fileId: completed.selectedId ?? completed.files[0].id });
       }
+
     } catch (error) {
       outcome = "error";
       if (signal.aborted || !running.current.isCurrent(id, signal)) return;
@@ -997,7 +829,19 @@ export default function Learning({
                         active.status === "topic" && (
                           <Sparkles className="tz-inline-sparkles" size={13} />
                         )}
-                      {m.text}
+                      {m.role === "assistant" ? <div
+                        className="tz-assistant-markdown"
+                        dangerouslySetInnerHTML={{ __html: html(m.text) }}
+                        onClick={event => {
+                          const link = (event.target as HTMLElement).closest('a');
+                          if (!link) return;
+                          event.preventDefault();
+                          const url = link.getAttribute('href') || '';
+                          if (!/^https?:\/\//i.test(url)) return;
+                          if (isTauri()) void openUrl(url).catch(() => setFeedback('无法打开来源链接，请检查系统浏览器。'));
+                          else window.open(url, '_blank', 'noopener,noreferrer');
+                        }}
+                      /> : m.text}
                     </div>
 
                   </div>
@@ -1005,6 +849,8 @@ export default function Learning({
                 {process.run && <Trace key={process.run.id} run={process.run} summary={process.summary} hasResponse={process.hasResponse} files={processFiles} />}
                 </Fragment>;
               })}
+              {active.pendingExplore && <ExploreMetadata run={active.pendingExplore} sources={active.pendingExplore.sourceCount} pending />}
+              {!selected && active.files.length > 0 && <ExploreMetadata run={active.explore} sources={active.sources.length} />}
               {active.files.length > 0 && <div className="tz-document-cards" aria-label="会话文档">
                 {active.files.map(file => <div className="tz-document-card" key={file.id}>
                   <button className="tz-card-preview" data-file-id={file.id} onClick={() => openMaterial(file.id)} title={file.title} aria-controls="tz-material-panel">
@@ -1018,13 +864,13 @@ export default function Learning({
               {busy && !(traces[active.id]?.length) && <Trace run={{
                 id: active.id, anchorId: '', startedAt: active.updatedAt, state: 'running',
                 steps: [{ id: 'resume', label: active.stage >= 2 ? '编写渐进式学习材料' : '研究学习资料',
-                  detail: active.sources.length ? `已读取 ${active.sources.length} 份参考资料。` : '正在等待当前任务状态。', state: 'running', startedAt: active.updatedAt, updatedAt: active.updatedAt }],
+                  detail: '正在等待当前任务状态。', state: 'running', startedAt: active.updatedAt, updatedAt: active.updatedAt }],
               }} />}
               {active.status === "clarify" && (
                 <div className="tz-intent-actions">
                   <button className="tz-primary" disabled={busy}
                     onClick={() => inputRef.current?.focus()}>
-                    补充学习目标
+                    {active.pendingExplore?.waitingForSources ? '补充来源或调整范围' : '补充学习目标'}
                   </button>
                 </div>
               )}
@@ -1165,6 +1011,7 @@ export default function Learning({
                     }}
                   >
                     <h1 className="te-document-title">{selected.title}</h1>
+                    <ExploreMetadata run={active.explore} sources={active.sources.length} />
                     {selected.status && selected.status !== 'ready' && <p className="tz-draft-status" role="status">{selected.status === 'generating' ? '正在生成 · 内容持续更新，尚未完成校验' : selected.status === 'stopped' ? '生成已停止 · 以下为未完成草稿' : '生成未完成 · 以下内容未通过交付校验'}</p>}
                     <Suspense fallback={<p role="status">正在加载文档…</p>}>
                       <DocumentPreview html={html(selected.markdown.replace(/^# .+(?:\r?\n|$)/, ""))} />

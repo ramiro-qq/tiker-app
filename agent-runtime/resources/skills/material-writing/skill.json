@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "material-writing",
+  "version": "1.0.0",
+  "kind": "writing",
+  "tags": [
+    "*"
+  ],
+  "priority": 50,
+  "requiredTools": [
+    "get_evidence",
+    "read_learning_memory"
+  ],
+  "sourcePolicy": {
+    "preferPrimarySources": true,
+    "preferredDomains": [],
+    "blockedDomains": []
+  },
+  "resources": []
+}

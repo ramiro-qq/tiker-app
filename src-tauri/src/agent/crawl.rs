@@ -388,6 +388,9 @@ mod http_tests {
                     }
                     Err(error) => panic!("{error}"),
                 };
+                // Accepted sockets can inherit nonblocking mode on macOS.
+                // This fixture uses blocking reads with a bounded timeout.
+                socket.set_nonblocking(false).unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .unwrap();

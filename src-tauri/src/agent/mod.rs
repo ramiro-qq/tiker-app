@@ -4,13 +4,14 @@ pub(crate) mod contracts;
 pub(crate) mod learning;
 mod policy;
 mod prompts;
-mod research;
+pub(crate) mod research;
 pub(crate) mod runtime;
 #[cfg(test)]
 mod tests;
 pub(crate) mod validation;
 
 mod crawl;
-mod pages;
+pub(crate) mod pages;
 
 pub(crate) mod illustrations;
+mod illustration_backend;

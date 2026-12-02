@@ -11,6 +11,10 @@ use std::collections::HashSet;
 
 #[derive(Clone)]
 pub(crate) struct Page {
+    // New explore host retains readable original text separately from the legacy focused excerpt.
+    pub(crate) body: String,
+    pub(crate) original_bytes: usize,
+    pub(crate) truncated: bool,
     pub(crate) source: Source,
     pub(crate) links: Vec<(String, String)>,
     pub(crate) notice: Option<String>,
@@ -331,7 +335,15 @@ pub(crate) fn page_from_text(text: &str, url: &str, title: &str, query: &str) ->
     } else {
         text.to_owned()
     };
+    let original_bytes = excerpt.len();
+    let mut end = original_bytes.min(512 * 1024);
+    while !excerpt.is_char_boundary(end) {
+        end -= 1;
+    }
     Page {
+        body: excerpt[..end].to_owned(),
+        original_bytes,
+        truncated: end < original_bytes,
         notice: restricted.then(|| "页面仅提供预览，需要登录或订阅才能阅读完整正文".into()),
         source: Source {
             title: if html {
@@ -388,6 +400,9 @@ pub(crate) fn github_page(value: &Value, input: &str, query: &str) -> Result<Pag
             })
             .collect();
         return Ok(Page {
+            body: String::new(),
+            original_bytes: 0,
+            truncated: false,
             source: Source {
                 title: "GitHub 文档目录".into(),
                 url: input.into(),

@@ -15,21 +15,31 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
-          - os: macos-latest
+            arch: arm64
+          - os: macos-15-intel
             target: x86_64-apple-darwin
-          - os: windows-latest
+            arch: x64
+          - os: windows-2022
             target: x86_64-pc-windows-msvc
+            arch: x64
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            arch: x64
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+          architecture: ${{ matrix.arch }}
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            agent-runtime/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -39,11 +49,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf libdbus-1-dev pkg-config
       - run: npm ci
+      - name: Install locked Explore runtime dependencies
+        run: node scripts/prepare-agent-runtime.mjs --install-only
       - run: npm run check:version
       - run: npm run check:repository
       - run: npm run check:focus-styles
       - run: npm run test:extension
       - run: npm run test:github
+      - name: Test runtime and clean preparation
+        run: |
+          npm --prefix agent-runtime test
+          node --experimental-strip-types --test scripts/test-explore-result.mjs scripts/test-prepare-agent-runtime.mjs
+      - name: Prepare bundled runtime before Rust validates bundle resources
+        run: node scripts/prepare-agent-runtime.mjs
       - name: Rust library tests (native host)
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
       - name: Build candidate

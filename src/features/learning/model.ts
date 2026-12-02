@@ -27,7 +27,17 @@ export interface QueuedInput {
   id: string;
   text: string;
 }
+export interface ExploreRunInfo {
+  engineVersion: 2;
+  primaryTagId?: string;
+  skillIds?: string[];
+  runId?: string;
+  workflowVersion?: number | string;
+  waitingForSources?: boolean;
+}
 export interface LearningSession {
+  explore?: ExploreRunInfo;
+  pendingExplore?: ExploreRunInfo & { sourceCount: number };
   sourceUrls?: string[];
   queued?: QueuedInput[];
   deletedAt?: number;
@@ -137,7 +147,7 @@ export function parseStore(raw: string | null): LearningStore {
         typeof s.pending === "string" &&
         typeof s.error === "string" &&
         typeof s.stage === "number" &&
-        (s.sourceUrls === undefined || (Array.isArray(s.sourceUrls) && s.sourceUrls.length <= 3 && s.sourceUrls.every(url => typeof url === "string" && url.length <= 8192))) &&
+        (s.sourceUrls === undefined || (Array.isArray(s.sourceUrls) && s.sourceUrls.every(url => typeof url === "string" && url.length <= 8192))) &&
         typeof s.archivedCount === "number" &&
         (s.deletedAt === undefined || typeof s.deletedAt === "number") &&
         (s.queued === undefined ||

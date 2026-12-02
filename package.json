@@ -12,6 +12,7 @@
     "package:extension": "node scripts/package-extension.mjs",
     "predev": "npm run generate:icons && npm run package:extension && node scripts/copy-preview-assets.mjs",
     "prebuild": "npm run check:version && npm run check:focus-styles && npm run generate:icons && npm run package:extension && node scripts/copy-preview-assets.mjs",
+    "test:quick-read": "node --experimental-strip-types --test scripts/test-quick-read.mjs",
     "test:github": "node --experimental-strip-types --test scripts/test-github.mjs",
     "test:extension": "node --test scripts/test-extension.mjs",
     "test:preview": "node --experimental-strip-types --test scripts/test-preview.mjs",
@@ -28,7 +29,10 @@
     "test:library-order": "node --experimental-strip-types --test scripts/test-library-order.mjs",
     "test:startup": "node --test scripts/test-no-demo.mjs scripts/test-no-demo-ui.mjs",
     "check:version": "node scripts/check-version.mjs",
-    "check:repository": "node scripts/check-repository.mjs"
+    "check:repository": "node scripts/check-repository.mjs",
+    "postinstall": "node scripts/prepare-agent-runtime.mjs --install-only",
+    "prepare:explore": "node scripts/prepare-agent-runtime.mjs",
+    "test:explore": "node --experimental-strip-types --test scripts/test-explore-result.mjs scripts/test-prepare-agent-runtime.mjs && npm --prefix agent-runtime test"
   },
   "dependencies": {
     "@mermaid-js/tiny": "12.3.0",

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "opensource-project-learning",
+  "version": "1.0.0",
+  "kind": "domain",
+  "tags": [
+    "opensource"
+  ],
+  "priority": 50,
+  "requiredTools": [
+    "search_web",
+    "fetch_page",
+    "read_github",
+    "get_evidence"
+  ],
+  "sourcePolicy": {
+    "preferPrimarySources": true,
+    "preferredDomains": [
+      "github.com"
+    ],
+    "blockedDomains": []
+  },
+  "resources": []
+}

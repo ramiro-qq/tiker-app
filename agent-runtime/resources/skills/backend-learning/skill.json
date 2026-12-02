@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "backend-learning",
+  "version": "1.0.0",
+  "kind": "domain",
+  "tags": [
+    "backend"
+  ],
+  "priority": 50,
+  "requiredTools": [
+    "search_web",
+    "fetch_page",
+    "read_github",
+    "get_evidence"
+  ],
+  "sourcePolicy": {
+    "preferPrimarySources": true,
+    "preferredDomains": [
+      "docs.oracle.com",
+      "spring.io",
+      "kubernetes.io"
+    ],
+    "blockedDomains": []
+  },
+  "resources": []
+}

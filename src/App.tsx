@@ -20,7 +20,8 @@ import { applyFontSize, type FontSizeMode } from "./config/typography";
 
 const SearchView = lazy(() => import("./features/search/SearchView"));
 const Learning = lazy(() => import("./features/Learning"));
-type View = "search" | "explore" | "bookmarks" | "plugins" | "library" | "reader" | "clips" | "settings";
+const QuickRead = lazy(() => import("./features/quickRead/QuickRead"));
+type View = "quickRead" | "search" | "explore" | "bookmarks" | "plugins" | "library" | "reader" | "clips" | "settings";
 function Welcome({ onEnter }: { onEnter: () => void }) {
   return <div className="welcome"><div className="welcome-panel"><img src={brandMark} width="64" height="64" alt="Tiker" /><h2>Tiker</h2><p>本地资料管理 · Git 版本 · 标签 · 网页剪藏</p><button className="primary-button" onClick={onEnter}>新建 / 打开资料库…</button><small>选择一个文件夹作为资料库；空文件夹会自动初始化分类结构与 Git 仓库。<br />保存后的版本可按设置自动记录，也可随时手动提交。</small></div></div>;
 }
@@ -101,7 +102,7 @@ function App({ initialConfig, initialConfigError, initialSyncSettings, initialSy
     setSyncConfig(current => ({ ...current, github: { initialized: true, user: status?.user ?? null, repository: status?.repository ?? null } }));
   };
   const [view, setView] = useState<View>(() => ["search", "tags", "history"].includes(initialConfig.app.launchPage) ? "explore" : initialConfig.app.launchPage as View);
-  useEffect(() => { document.title = `Tiker · ${{explore:"探知",library:"文档",reader:"阅读",clips:"收藏",bookmarks:"书签",history:"历史",settings:"设置",search:"搜索",tags:"标签",plugins:"插件"}[view]}`; }, [view]);
+  useEffect(() => { document.title = `Tiker · ${{quickRead:"快读",explore:"探知",library:"文档",reader:"阅读",clips:"收藏",bookmarks:"书签",history:"历史",settings:"设置",search:"搜索",tags:"标签",plugins:"插件"}[view]}`; }, [view]);
   const fontSize = config.app.fontSize;
   const changeFontSize = (mode: FontSizeMode) => { void updateConfig(current => ({ ...current, app: { ...current.app, fontSize: mode } })); };
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
@@ -170,6 +171,7 @@ function App({ initialConfig, initialConfigError, initialSyncSettings, initialSy
         {(view === "library" || view === "bookmarks" || reading) && <Library onSearch={() => {setSearchOpen(true);setSearchReset(v=>v+1);}} tagRequest={tagRequest?.source==="documents"?tagRequest:undefined} searchKeyword={searchKeyword || undefined} initialDocumentId={documentId} documentOpenVersion={documentOpenVersion} key={view === "bookmarks" ? "bookmarks" : "library"} initialScope={view === "bookmarks" ? "我的收藏" : undefined} darkMode={resolvedDark} saveKey={config.shortcuts.save} visible={libraryVisible} onToggle={() => setLibraryVisible(v => !v)} onWelcome={() => setWelcome(true)} initialState={reading ? readerState : undefined} />}
         <Clips openRequest={clipOpenRequest} tagRequest={tagRequest?.source==="clips"?tagRequest:undefined} visible={view === "clips"} clipRequest={clipRequests[0]} onClipRequestConsumed={() => setClipRequests(current => current.slice(1))} />
         {view === "plugins" && <Plugins />}
+        <Suspense fallback={view === "quickRead" ? <div className="empty-state">正在打开快读…</div> : null}><QuickRead visible={view === "quickRead"} /></Suspense>
         <Suspense fallback={view === "explore" ? <div className="empty-state">正在打开探知…</div> : null}><Learning visible={view === "explore"} onSettings={() => navigate("settings")} /></Suspense>
         {view === "settings" && <Suspense fallback={<div className="empty-state">正在打开设置…</div>}><Settings syncConfig={syncConfig} syncError={syncError} onRetrySyncConfig={retrySyncConfig} onSyncDelayChange={changeSyncDelay} onEnableSync={enableContentSync} onGithubChange={updateGithub} fontSize={fontSize} onFontSizeChange={changeFontSize} config={config} onConfigChange={updateConfig} /></Suspense>}
         <Suspense fallback={null}><SearchView shortcut={config.shortcuts.search} visible={searchOpen} onClose={()=>setSearchOpen(false)} resetVersion={searchReset} onOpenClip={(result)=>{setSearchOpen(false);setClipOpenRequest({id:result.id,version:Date.now()});setView("clips");}} onOpenTag={(source,tag)=>{setSearchOpen(false);setDocumentId(undefined);setSearchKeyword('');setTagRequest({source,tag,version:Date.now()});setView(source==="documents"?"library":"clips");}} onOpenDocument={(id,keyword)=>{setSearchOpen(false);setDocumentId(id);setDocumentOpenVersion(v=>v+1);setSearchKeyword(keyword);openReader();}} /></Suspense>

@@ -305,6 +305,20 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.tz-assistant-markdown { white-space: normal; }
+.tz-assistant-markdown > :first-child { margin-top: 0; }
+.tz-assistant-markdown > :last-child { margin-bottom: 0; }
+.tz-assistant-markdown p { margin: 0 0 12px; }
+.tz-assistant-markdown strong { font-weight: 700; }
+.tz-assistant-markdown :is(ul,ol) { margin: 0 0 12px; padding-left: 24px; }
+.tz-assistant-markdown pre { overflow-x: auto; padding: 12px; background: var(--canvas); border-radius: 6px; white-space: pre; }
+.tz-assistant-markdown code { font-family: ui-monospace, monospace; white-space: pre-wrap; }
+.tz-assistant-markdown pre code { white-space: pre; }
+.tz-assistant-markdown blockquote { margin: 12px 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.tz-assistant-markdown a { color: var(--accent); text-decoration: underline; }
+.tz-assistant-markdown a:focus-visible { color: var(--ink); background: var(--selected); }
+.tz-assistant-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.tz-assistant-markdown :is(th,td) { border: 1px solid var(--line); padding: 6px 10px; }
 .tz-avatar {
   width: 26px;
   height: 26px;
