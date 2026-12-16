@@ -48,7 +48,7 @@ function bump() {
   }
   replaceVersion('src-tauri/Cargo.toml', /(^\[package\]\r?\n(?:[^\[\r\n]*\r?\n)*?version\s*=\s*")([^"]+)/m);
   replaceVersion('src-tauri/Cargo.lock', /(^\[\[package\]\]\r?\nname = "tiker"\r?\nversion = ")([^"]+)/m);
-  replaceVersion('README.md', /(^当前源码版本：\*\*)([^*]+)(?=\*\*)/m);
+  replaceVersion('README.md', /(桌面源码 \*\*)([^*]+)(?=\*\*)/);
 
   const log = read('CHANGELOG.md');
   const heading = /^## \[Unreleased\][ \t]*(\r?\n)/m;

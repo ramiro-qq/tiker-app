@@ -50,7 +50,16 @@ Node 使用 24，Rust 使用 stable，npm / Cargo 锁文件随源码提交。构
 
 流水线在本次推送的精确提交创建 `v<版本>` 标签和 **Release 草稿**，写入对应版本更新记录、提交 SHA 和验收提示。暂时性错误可在 Actions 中重跑失败任务；同一提交的草稿只补传缺失附件，已有文件摘要不同或标签指向其他提交时停止。若在创建标签前构建失败，可在修复提交末尾空一行写入 `Release-Retry: v0.1.1`（替换为当前版本），推送 main 重试。标签已创建后若需修改源码，使用更高版本，不移动旧标签。
 
-维护者完成上述验收、更新草稿说明并核对附件后，在 GitHub Releases 点击 **Publish release**，再验证匿名下载。草稿不会出现在公开下载页；正式版通过 `releases/latest/download/<附件名>` 下载，指定版本使用 `releases/download/v<版本>/<附件名>`。
+维护者完成上述验收、更新草稿说明并核对附件后，在 GitHub Releases 点击 **Publish release**，再验证匿名下载。草稿不会出现在公开下载页。桌面附件名带版本号（如 `Tiker-0.1.2-macos-arm64.dmg`、`Tiker-0.1.2-windows-x64.exe`），指定版本使用 `releases/download/v<版本>/Tiker-<版本>-<平台>.<后缀>`；因文件名随版本变化，"最新版"固定直链不可用，页面入口用 `releases/latest`，程序化取最新附件请调 GitHub Releases API。浏览器扩展固定为 `Tiker-clipper.zip`。
+
+## macOS 签名与公证
+
+未签名公证的包在浏览器下载后会被 Gatekeeper 拦截（提示"已损坏"），Release 说明已附 `xattr -dr com.apple.quarantine /Applications/Tiker.app` 临时方案。正式解决需 Apple Developer 账号，在仓库 Settings → Secrets and variables → Actions 配置：
+
+- `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`：Developer ID Application 证书（base64）及密码，用于签名；
+- `APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`：Apple ID、App 专用密码与 Team ID，三者齐备后自动公证。
+
+流水线检测到这些 Secrets 后会在 macOS 构建中启用对应能力，无需改工作流；届时同步移除 Release 说明中的临时方案段落并重新核对附件。
 
 ## 更新与回退
 

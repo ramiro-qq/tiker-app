@@ -18,7 +18,7 @@ function notes() {
   assert.equal(sections.length, 1, '必须有唯一的当前版本更新记录');
   const body = sections[0].split('\n').slice(1).join('\n').trim();
   assert(body, '请填写本次更新说明');
-  return `${body}\n\n源码提交：${GITHUB_SHA}\n\n未配置正式签名及公证，平台安装验收待确认。\n`;
+  return `${body}\n\n源码提交：${GITHUB_SHA}\n\n未配置正式签名及公证，平台安装验收待确认。\n\n### macOS 首次打开\n\n应用尚未做 Apple 开发者签名与公证，浏览器下载后 macOS 可能提示"Tiker 已损坏，无法打开"。这不代表安装包有问题，安装后在终端执行下面命令去除隔离属性即可正常启动：\n\n\`\`\`sh\nxattr -dr com.apple.quarantine /Applications/Tiker.app\n\`\`\`\n\n配置正式签名与公证后该提示会自动消失。\n`;
 }
 
 function detect() {
@@ -54,7 +54,7 @@ function prepare() {
     for (const ext of formats) {
       const files = readdirSync(dir).filter(f => f.toLowerCase().endsWith(`.${ext.toLowerCase()}`));
       assert.equal(files.length, 1, `${target} 必须有一个 ${ext} 安装包`);
-      collect(files[0], `Tiker-${name}.${ext}`);
+      collect(files[0], `Tiker-${version}-${name}.${ext}`);
     }
     if (name === 'linux-x64') collect('tiker-clipper.zip', 'Tiker-clipper.zip');
   }

@@ -52,6 +52,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CARGO_BUILD_TARGET: ${{ matrix.target }}
+      APPLE_SIGNING_CERT: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_SIGNING_CERT_PASS: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_NOTARIZE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_NOTARIZE_PASS: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_NOTARIZE_TEAM: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -96,6 +101,19 @@ jobs:
             exit 1
           fi
           tail -3 "$RUNNER_TEMP/rust.log"
+      - name: Configure Apple signing and notarization
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [ -n "$APPLE_SIGNING_CERT" ]; then
+            echo "APPLE_CERTIFICATE=$APPLE_SIGNING_CERT" >> "$GITHUB_ENV"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_SIGNING_CERT_PASS" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$APPLE_NOTARIZE_ID" ] && [ -n "$APPLE_NOTARIZE_PASS" ] && [ -n "$APPLE_NOTARIZE_TEAM" ]; then
+            echo "APPLE_ID=$APPLE_NOTARIZE_ID" >> "$GITHUB_ENV"
+            echo "APPLE_PASSWORD=$APPLE_NOTARIZE_PASS" >> "$GITHUB_ENV"
+            echo "APPLE_TEAM_ID=$APPLE_NOTARIZE_TEAM" >> "$GITHUB_ENV"
+          fi
       - name: Build candidate
         run: npm run tauri build -- --target ${{ matrix.target }}
       - name: Hash and collect candidates
