@@ -86,7 +86,16 @@ jobs:
         run: node scripts/prepare-agent-runtime.mjs
       - run: npm run package:extension
       - name: Rust library tests (native host)
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+        shell: bash
+        run: |
+          if ! cargo test --locked --manifest-path src-tauri/Cargo.toml --lib > "$RUNNER_TEMP/rust.log" 2>&1; then
+            tail -80 "$RUNNER_TEMP/rust.log"
+            grep -E '^(error|failures:|test .*FAILED|thread .*panicked|assertion .*failed)' "$RUNNER_TEMP/rust.log" | head -12 | while IFS= read -r line; do
+              echo "::error::${line:0:300}"
+            done
+            exit 1
+          fi
+          tail -3 "$RUNNER_TEMP/rust.log"
       - name: Build candidate
         run: npm run tauri build -- --target ${{ matrix.target }}
       - name: Hash and collect candidates
