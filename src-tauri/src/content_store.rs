@@ -44,10 +44,13 @@ pub fn atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
         f.write_all(&serde_json::to_vec(value).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
+        drop(f);
         fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
         fs::File::open(path.parent().unwrap())
             .and_then(|f| f.sync_all())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(tmp);

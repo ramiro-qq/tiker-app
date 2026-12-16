@@ -315,14 +315,13 @@ fn path(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     fs::create_dir_all(path.parent().ok_or("无效存储路径")?).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("tmp");
-    fs::write(
-        &tmp,
-        serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    fs::File::open(&tmp)
-        .and_then(|f| f.sync_all())
+    use std::io::Write;
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    file.write_all(&bytes)
+        .and_then(|_| file.sync_all())
         .map_err(|e| e.to_string())?;
+    drop(file);
     fs::rename(tmp, path).map_err(|e| format!("保存剪藏失败：{e}"))
 }
 fn change<T>(
