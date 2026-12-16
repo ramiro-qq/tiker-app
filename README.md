@@ -111,19 +111,25 @@ Tiker 是一款本地资料管理与 AI 学习桌面应用：遇见好内容，�
 
 ![文档阅读设计稿：资料目录、正文与文章目录放在同一阅读空间](docs/images/document-reader.webp)
 
-PDF、图片、文本、Markdown、CSV/TSV 等支持范围见 [文件预览](docs/file-preview.md)。需要跨设备时，可连接自己的 GitHub 仓库，预览后启用内容同步；同步范围、冲突与恢复见 [同步指南](docs/github-content-sync.md)。
+PDF、图片、文本、Markdown、CSV/TSV 等支持范围见 [文件预览](docs/file-preview.md)。当前版本已移除 GitHub 账号绑定和跨设备内容同步，请自行备份本地资料。
 
 ## 版本与下载
 
-当前源码版本：**0.1.0**，首个开发版本。浏览器剪藏扩展独立版本为 **1.0.5**。
+当前源码版本：**0.1.1**。浏览器剪藏扩展独立版本为 **1.0.5**。
 
 安装包以 [GitHub Releases](https://github.com/ramiro-qq/tiker-app/releases) 的实际附件为准。源码版本不表示已有公开安装包，也不表示已签名、公证或完成所有平台验收。
 
-| 平台 | 计划发行格式 | 当前边界 |
-| --- | --- | --- |
-| macOS Apple Silicon / Intel | DMG、App | 支持本地构建；正式签名、公证及两种架构验收待发行时记录 |
-| Windows x64 | NSIS、MSI | 提供构建流程，尚未在本次任务中验证 |
-| Linux x64 | AppImage、deb | 提供构建流程，尚未在本次任务中验证 |
+[最新正式版](https://github.com/ramiro-qq/tiker-app/releases/latest) · [历史版本](https://github.com/ramiro-qq/tiker-app/releases)
+
+首个带安装包的版本公开后，可在上方版本页的 Assets 中按平台选择：
+
+| 平台 | 附件名 |
+| --- | --- |
+| macOS Apple Silicon | `Tiker-macos-arm64.dmg` |
+| macOS Intel | `Tiker-macos-x64.dmg` |
+| Windows x64 | `Tiker-windows-x64.exe` 或 `Tiker-windows-x64.msi` |
+| Linux x64 | `Tiker-linux-x64.AppImage`、`Tiker-linux-x64.deb` 或 `Tiker-linux-x64.rpm` |
+| 浏览器插件及校验清单 | `Tiker-clipper.zip`、`SHA256SUMS.txt` |
 
 应用尚未集成自动更新。升级前请按 [存储布局](docs/storage-layout.md) 备份资料库及本机配置，下载新版本手动安装。保留应用标识 `com.ai.reader.desktop`，避免升级后丢失已有目录关联。
 
@@ -131,14 +137,14 @@ PDF、图片、文本、Markdown、CSV/TSV 等支持范围见 [文件预览](doc
 
 技术栈：Tauri 2、React 19、TypeScript 与 Rust。[文档索引](docs/README.md) · [更新记录](CHANGELOG.md) · [版本发布](docs/releasing.md)
 
-准备 Node.js **22.23+**（建议 Node 24 LTS，探知运行时使用 `node:sqlite`）、npm、Rust stable，以及对应平台的 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)。Linux 还需 Secret Service / DBus 开发依赖，旧 GitHub Token 迁移仍使用系统凭据库。
+准备 Node.js **22.23+**（建议 Node 24 LTS，探知运行时使用 `node:sqlite`）、npm、Rust stable，以及对应平台的 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```sh
 npm ci
 npm run tauri dev
 ```
 
-仅预览前端：`npm run dev`。浏览器预览无法替代桌面文件授权、模型请求、协议唤起与真实同步验收。开发及构建前会自动从 `src/assets/brand-mark.svg` 生成应用/扩展图标，打包剪藏插件，并复制版本匹配的离线预览资源。
+仅预览前端：`npm run dev`。浏览器预览无法替代桌面文件授权、模型请求、协议唤起验收。开发及构建前会自动从 `src/assets/brand-mark.svg` 生成应用/扩展图标，打包剪藏插件，并复制版本匹配的离线预览资源。
 
 `npm ci` 会安装 `agent-runtime/package-lock.json` 锁定的探知依赖；Tauri 开发和打包会自动生成独立 JS、复制资源与当前架构的 Node，安装包用户无需另装 Node/npm。跨架构构建需使用目标架构的原生主机。单独运行 Rust 测试前先执行 `npm run prepare:explore`。
 
@@ -162,9 +168,9 @@ npm run tauri build
 
 在「设置 → 模型配置」添加模型并测试连接。支持 OpenAI、DeepSeek、通义千问、Ollama 和自定义 OpenAI 兼容接口；Ollama 可以不填密钥。探知只选择 `provider: custom` 的可用模型，首次进入默认选中列表中的第一个；剪藏使用设置中的默认模型。真实模型名由用户配置，不预置演示密钥。
 
-模型配置和 API Key 保存在本机 `model.json`；GitHub Token、账号及仓库选择保存在本机 `sync-config.json`。这些文件**明文存储、仅限本机**，Unix 写入权限为 `0600`，不随内容同步上传。模型不再访问钥匙串；旧模型缺少密钥时需在设置中重新填写。GitHub 旧 Token 的兼容迁移边界见 [授权说明](docs/github-authorization.md)。
+模型配置和 API Key 保存在本机 `model.json`，**明文存储、仅限本机**，Unix 写入权限为 `0600`。旧模型缺少密钥时需在设置中重新填写。
 
-AI 操作会把相关问题、网页或资料内容发送给选定的服务商；GitHub 同步会上传所选资料库的业务内容与附件。正文可能包含隐私，请确认目标服务与仓库权限。[隐私说明](docs/privacy.md) · [存储与备份](docs/storage-layout.md) · [安全报告](SECURITY.md)
+AI 操作会把相关问题、网页或资料内容发送给选定的服务商。正文可能包含隐私，请确认目标服务。[隐私说明](docs/privacy.md) · [存储与备份](docs/storage-layout.md) · [安全报告](SECURITY.md)
 
 GitHub 授权使用源码内置的公开 OAuth Client ID，开发者可以通过 `GITHUB_CLIENT_ID` 环境变量覆盖。Client ID 不是密钥；不要提供 Client Secret。应用不自动加载 `.env`。详情见 [GitHub 授权](docs/github-authorization.md)。
 

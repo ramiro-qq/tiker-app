@@ -1,9 +1,7 @@
 import { flushSync } from "react-dom";
 import { useDialogKeyboard } from "./hooks/useDialogKeyboard";
 import Navigation from "./components/Navigation";
-import type { GithubStatus } from "./services/github";
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { loadSyncSettings, saveSyncDelay, type SyncSettings as SyncConfig } from "./config/syncConfig";
 import { queueConfigSave, type AppConfig } from "./config/appConfig";
 import Clips from "./features/Clips";
 import Library from "./features/Library";
@@ -14,8 +12,7 @@ const Settings = lazy(() => import("./features/Settings"));
 import { type ReaderState } from "./features/Reader";
 import brandMark from "./assets/brand-mark.svg";
 import "./App.css";
-import { sync } from "./services/sync";
-import { content, initializeContent, refreshContent } from "./services/content";
+import { content, initializeContent } from "./services/content";
 import { applyFontSize, type FontSizeMode } from "./config/typography";
 
 const SearchView = lazy(() => import("./features/search/SearchView"));
@@ -25,29 +22,14 @@ type View = "quickRead" | "search" | "explore" | "bookmarks" | "plugins" | "libr
 function Welcome({ onEnter }: { onEnter: () => void }) {
   return <div className="welcome"><div className="welcome-panel"><img src={brandMark} width="64" height="64" alt="Tiker" /><h2>Tiker</h2><p>本地资料管理 · Git 版本 · 标签 · 网页剪藏</p><button className="primary-button" onClick={onEnter}>新建 / 打开资料库…</button><small>选择一个文件夹作为资料库；空文件夹会自动初始化分类结构与 Git 仓库。<br />保存后的版本可按设置自动记录，也可随时手动提交。</small></div></div>;
 }
-function App({ initialConfig, initialConfigError, initialSyncSettings, initialSyncError }: { initialConfig: AppConfig; initialConfigError: string; initialSyncSettings: SyncConfig; initialSyncError: string }) {
+function App({ initialConfig, initialConfigError }: { initialConfig: AppConfig; initialConfigError: string }) {
   useDialogKeyboard();
   const [config, setConfig] = useState(initialConfig);
   const configRef = useRef(initialConfig);
-  const [syncConfig, setSyncConfig] = useState(initialSyncSettings);
-  const [syncError, setSyncError] = useState(initialSyncError);
-  const retrySyncConfig = async () => {
-    try { setSyncConfig(await loadSyncSettings()); setSyncError(""); }
-    catch (error) { setSyncError(`同步配置加载失败：${String(error)}`); }
-  };
-  const changeSyncDelay = async (seconds: number) => {
-    try {
-      const saved = await saveSyncDelay(seconds);
-      // A queued delay response must not replace a more recent authorization result.
-      setSyncConfig(current => ({ ...current, autoSyncDelaySeconds: saved.autoSyncDelaySeconds }));
-      setSyncError("");
-    } catch (error) { setSyncError(`同步设置未保存：${String(error)}`); }
-  };
   const [configError, setConfigError] = useState(initialConfigError);
   const [saving, setSaving] = useState(false);
   const persistence = useSyncExternalStore(content.subscribe, content.getSnapshot);
   const [contentError, setContentError] = useState('');
-  const syncEnabling = useRef(false);
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
   const [workspaceSwitching, setWorkspaceSwitching] = useState(false);
   useEffect(() => {
@@ -85,22 +67,6 @@ function App({ initialConfig, initialConfigError, initialSyncSettings, initialSy
     catch (error) { if (revision === saveRevision.current) setConfigError(`设置已临时生效，但未保存：${String(error)}`); }
     finally { if (revision === saveRevision.current) setSaving(false); }
   };
-  const enableContentSync = async (previewId: string, remoteLibraryId: string | null) => {
-    if (syncEnabling.current) return;
-    syncEnabling.current = true;
-    try {
-      await content.flush();
-      await sync.enable(previewId, remoteLibraryId);
-    } finally {
-      // Initial sync preserves the local library identity, just like later syncs.
-      // Keep the modal mounted while the network runs and refresh the existing queue.
-      try { await refreshContent(); }
-      finally { syncEnabling.current = false; }
-    }
-  };
-  const updateGithub = (status: GithubStatus | null) => {
-    setSyncConfig(current => ({ ...current, github: { initialized: true, user: status?.user ?? null, repository: status?.repository ?? null } }));
-  };
   const [view, setView] = useState<View>(() => ["search", "tags", "history"].includes(initialConfig.app.launchPage) ? "explore" : initialConfig.app.launchPage as View);
   useEffect(() => { document.title = `Tiker · ${{quickRead:"快读",explore:"探知",library:"文档",reader:"阅读",clips:"收藏",bookmarks:"书签",history:"历史",settings:"设置",search:"搜索",tags:"标签",plugins:"插件"}[view]}`; }, [view]);
   const fontSize = config.app.fontSize;
@@ -128,10 +94,10 @@ function App({ initialConfig, initialConfigError, initialSyncSettings, initialSy
   const [tagRequest,setTagRequest]=useState<{source:"documents"|"clips";tag:string;version:number}>();
   const [searchOpen,setSearchOpen]=useState(false);
   const [searchKeyword,setSearchKeyword]=useState('');
-  const navigate = (next: View) => { if (syncEnabling.current) return; if(next==='search'){setSearchOpen(true);setSearchReset(v=>v+1);return;} setSearchKeyword('');setWelcome(false); setView(next); };
+  const navigate = (next: View) => { if(next==='search'){setSearchOpen(true);setSearchReset(v=>v+1);return;} setSearchKeyword('');setWelcome(false); setView(next); };
   useEffect(() => {
     function shortcuts(e: KeyboardEvent) {
-      if (syncEnabling.current || !(e.metaKey || e.ctrlKey)) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
       if (e.key.toLowerCase() === config.shortcuts.search) {e.preventDefault();setWelcome(false);setSearchOpen(true);setSearchReset(v=>v+1);}
       if (e.key.toLowerCase() === config.shortcuts.toggleSidebar) { e.preventDefault(); setLibraryVisible(v => !v); }
       if (e.key.toLowerCase() === config.shortcuts.save) e.preventDefault();
@@ -146,7 +112,8 @@ function App({ initialConfig, initialConfigError, initialSyncSettings, initialSy
     let stop: (() => void) | undefined;
     void subscribeToClips(requests => {
       setClipRequests(current => [...current, ...requests]);
-      if (!syncEnabling.current) { setWelcome(false); setView('clips'); }
+      setWelcome(false);
+      setView('clips');
     }, setClipperError).then(cleanup => {
       if (disposed) cleanup(); else stop = cleanup;
     }).catch(error => setClipperError(`剪藏连接失败：${String(error)}`));
@@ -173,7 +140,7 @@ function App({ initialConfig, initialConfigError, initialSyncSettings, initialSy
         {view === "plugins" && <Plugins />}
         <Suspense fallback={view === "quickRead" ? <div className="empty-state">正在打开快读…</div> : null}><QuickRead visible={view === "quickRead"} /></Suspense>
         <Suspense fallback={view === "explore" ? <div className="empty-state">正在打开探知…</div> : null}><Learning visible={view === "explore"} onSettings={() => navigate("settings")} /></Suspense>
-        {view === "settings" && <Suspense fallback={<div className="empty-state">正在打开设置…</div>}><Settings syncConfig={syncConfig} syncError={syncError} onRetrySyncConfig={retrySyncConfig} onSyncDelayChange={changeSyncDelay} onEnableSync={enableContentSync} onGithubChange={updateGithub} fontSize={fontSize} onFontSizeChange={changeFontSize} config={config} onConfigChange={updateConfig} /></Suspense>}
+        {view === "settings" && <Suspense fallback={<div className="empty-state">正在打开设置…</div>}><Settings fontSize={fontSize} onFontSizeChange={changeFontSize} config={config} onConfigChange={updateConfig} /></Suspense>}
         <Suspense fallback={null}><SearchView shortcut={config.shortcuts.search} visible={searchOpen} onClose={()=>setSearchOpen(false)} resetVersion={searchReset} onOpenClip={(result)=>{setSearchOpen(false);setClipOpenRequest({id:result.id,version:Date.now()});setView("clips");}} onOpenTag={(source,tag)=>{setSearchOpen(false);setDocumentId(undefined);setSearchKeyword('');setTagRequest({source,tag,version:Date.now()});setView(source==="documents"?"library":"clips");}} onOpenDocument={(id,keyword)=>{setSearchOpen(false);setDocumentId(id);setDocumentOpenVersion(v=>v+1);setSearchKeyword(keyword);openReader();}} /></Suspense>
       </div>
     </>}

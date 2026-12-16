@@ -41,6 +41,24 @@ fn path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|e| e.to_string())?
         .join("model.json"))
 }
+fn available(model: &Model) -> bool {
+    (model.configured || model.provider == "ollama") && model.status != "unavailable"
+}
+
+fn refresh_default(config: &mut ModelConfig) {
+    config.default_model_id = config
+        .models
+        .iter()
+        .find(|m| available(m))
+        .map(|m| m.id.clone());
+}
+
+fn persist(file: &Path, mut config: ModelConfig) -> Result<ModelConfig, String> {
+    refresh_default(&mut config);
+    write(file, &config)?;
+    Ok(config)
+}
+
 fn read(path: &Path) -> Result<ModelConfig, String> {
     let legacy = path.with_file_name("clip-ai.json");
     let file = if path.exists() {
@@ -82,7 +100,7 @@ fn read(path: &Path) -> Result<ModelConfig, String> {
     if endpoint.is_empty() || model.is_empty() {
         return Ok(ModelConfig::default());
     }
-    Ok(ModelConfig {
+    let mut config = ModelConfig {
         models: vec![Model {
             id: "legacy".into(),
             name: model.into(),
@@ -98,7 +116,7 @@ fn read(path: &Path) -> Result<ModelConfig, String> {
                 .is_some_and(|key| !key.is_empty()),
             status: String::new(),
         }],
-        default_model_id: Some("legacy".into()),
+        default_model_id: None,
         api_keys: match value.get("apiKey") {
             Some(key) => HashMap::from([(
                 "legacy".into(),
@@ -106,28 +124,16 @@ fn read(path: &Path) -> Result<ModelConfig, String> {
             )]),
             None => HashMap::new(),
         },
-    })
+    };
+    refresh_default(&mut config);
+    Ok(config)
 }
 fn deduplicate(config: &mut ModelConfig) {
-    let mut names: HashMap<String, String> = HashMap::new();
-    let mut aliases = HashMap::new();
-    config.models.retain(|model| {
-        let name = model.name.trim().to_lowercase();
-        if let Some(id) = names.get(&name) {
-            aliases.insert(model.id.clone(), id.clone());
-            false
-        } else {
-            names.insert(name, model.id.clone());
-            true
-        }
-    });
-    if let Some(id) = config
-        .default_model_id
-        .as_ref()
-        .and_then(|id| aliases.get(id))
-    {
-        config.default_model_id = Some(id.clone());
-    }
+    let mut names = std::collections::HashSet::new();
+    config
+        .models
+        .retain(|model| names.insert(model.name.trim().to_lowercase()));
+    refresh_default(config);
 }
 fn ensure_unique_name(config: &ModelConfig, model: &Model) -> Result<(), String> {
     if config.models.iter().any(|m| {
@@ -275,15 +281,11 @@ pub async fn save_model_settings(
     model.configured = !api_key.is_empty();
     model.status = "verified".into();
     config.api_keys.insert(model.id.clone(), api_key);
-    if config.default_model_id.is_none() {
-        config.default_model_id = Some(model.id.clone());
-    }
     match config.models.iter().position(|m| m.id == model.id) {
         Some(index) => config.models[index] = model.clone(),
         None => config.models.push(model.clone()),
     }
-    write(&file, &config)?;
-    Ok(config)
+    persist(&file, config)
 }
 fn new_model_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -357,9 +359,8 @@ pub async fn test_model(app: tauri::AppHandle, id: String) -> Result<ModelTestRe
     let file = path(&app)?;
     let mut config = read(&file)?;
     record_test_result(&mut config, model, result.is_ok())?;
-    write(&file, &config)?;
     Ok(ModelTestResult {
-        config,
+        config: persist(&file, config)?,
         error: result.err(),
     })
 }
@@ -384,8 +385,31 @@ pub fn duplicate_model(
     let copy = duplicate_settings(&config, &source);
     config.api_keys.insert(copy.id.clone(), api_key);
     config.models.push(copy);
-    write(&file, &config)?;
-    Ok(config)
+    persist(&file, config)
+}
+
+fn set_default(file: &Path, id: &str) -> Result<ModelConfig, String> {
+    let mut config = read(file)?;
+    let index = config
+        .models
+        .iter()
+        .position(|m| m.id == id)
+        .ok_or("模型已被删除，请重新读取列表")?;
+    if !available(&config.models[index]) {
+        return Err("该模型不可用，请检查配置后重试".into());
+    }
+    config.models[..=index].rotate_right(1);
+    persist(file, config)
+}
+
+#[tauri::command]
+pub fn set_default_model(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ModelState>,
+    id: String,
+) -> Result<ModelConfig, String> {
+    let _guard = state.0.lock().map_err(|_| "模型配置锁不可用")?;
+    set_default(&path(&app)?, &id)
 }
 
 #[tauri::command]
@@ -398,12 +422,8 @@ pub fn delete_model(
     let file = path(&app)?;
     let mut config = read(&file)?;
     config.models.retain(|m| m.id != id);
-    if config.default_model_id.as_ref() == Some(&id) {
-        config.default_model_id = config.models.first().map(|m| m.id.clone());
-    }
     config.api_keys.remove(&id);
-    write(&file, &config)?;
-    Ok(config)
+    persist(&file, config)
 }
 pub fn selected<'a>(
     config: &'a ModelConfig,
@@ -416,13 +436,32 @@ pub fn selected<'a>(
             .find(|m| m.id == id)
             .map(Some)
             .ok_or("所选模型已被删除，请重新选择模型".into()),
-        None => Ok(config
-            .default_model_id
-            .as_ref()
-            .and_then(|id| config.models.iter().find(|m| &m.id == id))
-            .or_else(|| config.models.first())),
+        None => Ok(config.models.iter().find(|m| available(m))),
     }
 }
+fn selected_custom<'a>(config: &'a ModelConfig, id: Option<&str>) -> Option<&'a Model> {
+    let mut eligible = config
+        .models
+        .iter()
+        .filter(|m| m.provider == "custom" && available(m));
+    let first = eligible.next()?;
+    Some(
+        eligible
+            .find(|m| Some(m.id.as_str()) == id)
+            .unwrap_or(first),
+    )
+}
+
+pub fn resolve_custom(
+    app: &tauri::AppHandle,
+    id: Option<&str>,
+) -> Result<Option<(Model, String)>, String> {
+    let config = model_settings(app.clone(), app.state::<ModelState>())?;
+    selected_custom(&config, id)
+        .map(|m| key(app, m).map(|k| (m.clone(), k)))
+        .transpose()
+}
+
 pub fn resolve(
     app: &tauri::AppHandle,
     id: Option<&str>,
@@ -647,7 +686,8 @@ mod tests {
 
     #[test]
     fn names_are_unique_for_add_edit_and_old_lists() {
-        let first = model("https://example.com/v1");
+        let mut first = model("https://example.com/v1");
+        first.configured = true;
         let config = ModelConfig {
             models: vec![first.clone()],
             default_model_id: Some(first.id.clone()),
@@ -672,9 +712,59 @@ mod tests {
         assert!(ensure_unique_name(&old, &renamed).is_ok());
     }
     #[test]
+    fn default_order_survives_restart_and_custom_selection_respects_manual_choice() {
+        let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let file = directory.join("model.json");
+        let mut config = ModelConfig::default();
+        for id in ["missing", "a", "b", "local", "c"] {
+            let mut entry = model("https://example.com/v1");
+            entry.id = id.into();
+            entry.name = id.into();
+            if id == "local" {
+                entry.provider = "ollama".into();
+            } else if id != "missing" {
+                config.api_keys.insert(id.into(), format!("fixture-{id}"));
+            }
+            config.models.push(entry);
+        }
+        write(&file, &config).unwrap();
+        assert_eq!(read(&file).unwrap().default_model_id.as_deref(), Some("a"));
+        let before = fs::read(&file).unwrap();
+        assert!(set_default(&file, "missing").is_err());
+        assert!(set_default(&file, "deleted").is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
+        let result = set_default(&file, "b").unwrap();
+        assert_eq!(result.default_model_id.as_deref(), Some("b"));
+        let restarted = read(&file).unwrap();
+        assert_eq!(result.models, restarted.models);
+        assert_eq!(
+            restarted
+                .models
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "missing", "a", "local", "c"]
+        );
+        assert_eq!(restarted.api_keys, config.api_keys);
+        assert!(!serde_json::to_string(&result).unwrap().contains("fixture-"));
+        let mut config = set_default(&file, "local").unwrap();
+        assert_eq!(selected(&config, None).unwrap().unwrap().id, "local");
+        assert_eq!(selected_custom(&config, None).unwrap().id, "b");
+        assert_eq!(selected_custom(&config, Some("a")).unwrap().id, "a");
+        assert_eq!(selected_custom(&config, Some("deleted")).unwrap().id, "b");
+        config.models[0].status = "unavailable".into();
+        config.models[1].status = "unavailable".into();
+        let config = persist(&file, config).unwrap();
+        assert_eq!(config.default_model_id.as_deref(), Some("a"));
+        assert_eq!(selected_custom(&config, Some("b")).unwrap().id, "a");
+        assert!(set_default(&file, "b").is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
     fn clip_model_choice_is_explicit_and_never_silently_replaced() {
         let mut first = model("https://example.com/v1");
         first.id = "first".into();
+        first.configured = true;
         let mut second = first.clone();
         second.id = "second".into();
         let config = ModelConfig {
@@ -720,10 +810,12 @@ mod tests {
         let legacy = directory.join("clip-ai.json");
         fs::write(&legacy, r#"{"endpoint":"https://example.com/v1/chat/completions","model":"old-model","configured":true}"#).unwrap();
         let mut config = read(&file).unwrap();
-        assert_eq!(config.default_model_id.as_deref(), Some("legacy"));
+        assert_eq!(config.default_model_id, None);
         assert_eq!(config.models[0].base_url, "https://example.com/v1");
         assert!(!config.models[0].configured);
-        config.models.push(model("http://localhost:11434/v1"));
+        let mut local = model("http://localhost:11434/v1");
+        local.provider = "ollama".into();
+        config.models.push(local);
         config.default_model_id = Some("test".into());
         write(&file, &config).unwrap();
         let restored = read(&file).unwrap();

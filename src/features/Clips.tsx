@@ -9,7 +9,7 @@ import { clipTasks, watchClipTasks, type ClipTask, type ClipEdit, type CheckResu
 import { models, type ModelSettings } from '../services/models';
 import type { ExtractionSettings } from '../services/clipTasks';
 import './Clips.css';
-import ArchivedClipTree, { type CategoryNode } from './clips/ArchivedClipTree';
+import ArchivedClipGrid from './clips/ArchivedClipGrid';
 import { tagStyle } from './library/tags';
 import { content } from '../services/content';
 import StatePanel from '../components/StatePanel';
@@ -132,25 +132,21 @@ export default function Clips({ openRequest, tagRequest, visible = true, clipReq
   };
   const archived = tasks.filter(t => t.state === '已归档');
   const groups = useMemo(() => {
-    const roots: CategoryNode[] = [];
-    const nodes = new Map<string, CategoryNode>();
-    const ensure = (category: string) => {
-      let siblings = roots;
-      let node: CategoryNode | undefined;
-      const parts = categoryParts(category).filter(Boolean);
-      parts.forEach((name, index) => {
-        const path = parts.slice(0, index + 1).join(' / ');
-        node = nodes.get(path);
-        if (!node) { node = { path, name, children: [], items: [], count: 0 }; nodes.set(path, node); siblings.push(node); }
-        siblings = node.children;
-      });
-      return node;
-    };
-    if (!query.trim() && !tagFilter.length) categories.forEach(ensure);
-    for (const task of tasks) if (task.state === '已归档' && (!tagFilter.length || tagFilter.some(tag => task.tags.includes(tag))) && `${task.title} ${task.summary} ${task.url} ${task.category} ${task.requirements} ${task.tags.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())) ensure(task.category)?.items.push(task);
-    const total = (node: CategoryNode): number => node.count = node.items.length + node.children.reduce((sum, child) => sum + total(child), 0);
-    roots.forEach(total);
-    return roots;
+    const byPath = new Map<string, ClipTask[]>();
+    const term = query.trim().toLowerCase();
+    const pathOf = (category: string) => categoryParts(category).filter(Boolean).join(' / ') || '待整理';
+    if (!term && !tagFilter.length) {
+      for (const category of categories) byPath.set(pathOf(category), []);
+    }
+    for (const task of tasks) {
+      if (task.state !== '已归档') continue;
+      const path = pathOf(task.category);
+      if (tagFilter.length && !tagFilter.some(tag => task.tags.includes(tag))) continue;
+      if (term && !`${task.title} ${task.summary} ${task.url} ${task.category} ${task.requirements} ${task.tags.join(' ')}`.toLowerCase().includes(term)) continue;
+      if (!byPath.has(path)) byPath.set(path, []);
+      byPath.get(path)!.push(task);
+    }
+    return Array.from(byPath, ([path, items]) => ({path, items})).filter(group => group.items.length > 0);
   }, [tasks, query, categories, tagFilter]);
   const issue = editIssue(edit);
   const draftQueue = useRef(Promise.resolve());
@@ -282,11 +278,11 @@ export default function Clips({ openRequest, tagRequest, visible = true, clipReq
           <label className="clips-search"><Icon name="search" /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索标题、描述、来源或标签" aria-label="搜索收藏内容" /></label>
           <div className="clips-tag-filter"><MultiSelect label="筛选收藏标签" value={tagFilter} onChange={setTagFilter} options={[{value:'',label:'全部标签'}, ...[...new Set([...allTags,...tagFilter])].map(tag=>({value:tag,label:tag}))]} /></div>
         </div>
-        <ArchivedClipTree groups={groups} tagAppearance={tagAppearance} onOpen={open} onDelete={task => setDeleting([task.id])} onDeleteCategory={setDeletingCategory}>
+        <ArchivedClipGrid groups={groups} filtering={!!query.trim() || tagFilter.length > 0} tagAppearance={tagAppearance} onOpen={open} onDelete={task => setDeleting([task.id])} onDeleteCategory={setDeletingCategory}>
         {!modal && error && <StatePanel kind="error" title="暂时无法加载收藏" description={error} />}
         {!loading && !error && !groups.length && <StatePanel kind={query || tagFilter.length ? 'search' : 'empty'} title={query || tagFilter.length ? '没有找到匹配的收藏' : '还没有收藏的网页'} description={query || tagFilter.length ? '试试其他关键词或标签，或清空筛选查看全部收藏。' : '添加网页链接，自动整理标题、简介和标签，确认后保存到收藏记录。'} actions={query || tagFilter.length ? btn('清空筛选', () => {setQuery('');setTagFilter([]);}) : undefined} />}
         {loading && <StatePanel kind="loading" title="正在读取收藏记录" />}
-        </ArchivedClipTree>
+        </ArchivedClipGrid>
       </>}
       {taskView && loading && <StatePanel kind="loading" title="正在读取收藏记录" />}
     </div>

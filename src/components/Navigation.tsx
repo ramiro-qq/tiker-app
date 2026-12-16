@@ -5,6 +5,7 @@ export type NavigationView = 'quickRead' | 'search' | 'clips' | 'explore' | 'lib
 const items: { id: NavigationView; label: string }[] = [
   {id:'search',label:'搜索'},
   {id:'explore',label:'探知'},
+  {id:'quickRead',label:'快读'},
   {id:'clips',label:'收藏'},
   {id:'library',label:'文档'},
 ];
@@ -16,6 +17,6 @@ export default function Navigation({view,onNavigate}:{view:string;onNavigate:(vi
   <div className="window-controls-drag-region" data-tauri-drag-region aria-hidden="true" onClick={e=>e.stopPropagation()} />
   <div className="nav-brand" onClick={e=>e.stopPropagation()}><button className="nav-home" aria-label="Tiker 探知首页" onClick={()=>onNavigate('explore')}><img className="brand-mark" src={brandMark} width="32" height="32" alt="Tiker"/><strong>Tiker</strong></button></div>
   <nav>{items.map(i=>button(i.id,i.label))}</nav>
-  <div className="nav-bottom">{button('quickRead','快读')}{button('plugins','插件')}{button('settings','设置')}</div>
+  <div className="nav-bottom">{button('plugins','插件')}{button('settings','设置')}</div>
  </aside>;
 }

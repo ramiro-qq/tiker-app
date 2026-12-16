@@ -4,7 +4,6 @@ import App from "./App";
 import { applyFontSize } from "./config/typography";
 import { defaultAppConfig, loadAppConfig } from "./config/appConfig";
 import "./typography.css";
-import { defaultSyncSettings, loadSyncSettings } from "./config/syncConfig";
 import { initializeContent } from "./services/content";
 import { isTauri } from "@tauri-apps/api/core";
 
@@ -26,14 +25,10 @@ async function start() {
     root.render(<main className="content-start-error"><h1>资料暂时无法打开</h1><p>原始数据已保留。请重试，避免在空资料库中覆盖已有内容。</p><pre>{String(error)}</pre><button className="primary-button" onClick={() => location.reload()}>重试打开</button></main>);
     return;
   }
-  let syncSettings = structuredClone(defaultSyncSettings);
-  let syncError = "";
-  try { syncSettings = await loadSyncSettings(); }
-  catch (error) { syncError = `同步配置加载失败：${String(error)}`; }
   applyFontSize(config.app.fontSize);
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
-      <App initialConfig={config} initialConfigError={configError} initialSyncSettings={syncSettings} initialSyncError={syncError} />
+      <App initialConfig={config} initialConfigError={configError} />
     </React.StrictMode>,
   );
 }

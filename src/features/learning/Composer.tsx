@@ -69,7 +69,7 @@ export default function Composer({
       />
       {modelError && <p className="tz-model-error" role="alert">{modelError}</p>}
       <div>
-        <span className="tz-send-hint">{enterToSend ? "Enter 发送 · Shift + Enter 换行" : "Ctrl + Enter 发送"}</span>
+        {!enterToSend && <span className="tz-send-hint">Ctrl + Enter 发送</span>}
         <label className="tz-model-picker">
           <Sparkles className="tz-model-icon" size={14} aria-hidden="true" />
           <select aria-label={modelLabel} value={modelId ?? ""}

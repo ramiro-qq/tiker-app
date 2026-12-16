@@ -24,6 +24,7 @@ export const models = {
   load: (): Promise<ModelConfig> => isTauri() ? invoke('model_settings') : Promise.resolve({ models: [], defaultModelId: null }),
   save: (settings: ModelSettings, apiKey: string) => desktop<ModelConfig>('save_model_settings', { settings, apiKey: apiKey || null }),
   test: (id: string) => desktop<{ config: ModelConfig; error: string | null }>('test_model', { id }),
+  setDefault: (id: string) => desktop<ModelConfig>('set_default_model', { id }),
   duplicate: (id: string) => desktop<ModelConfig>('duplicate_model', { id }),
   remove: (id: string) => desktop<ModelConfig>('delete_model', { id }),
 };

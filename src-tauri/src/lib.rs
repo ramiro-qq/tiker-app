@@ -3,13 +3,10 @@ mod explore;
 mod browser_clipper;
 mod clip_tasks;
 mod content_store;
-mod content_sync;
 mod file_preview;
-mod github_client;
 mod learning;
 mod models;
 mod quick_read;
-mod sync_config;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -337,23 +334,11 @@ fn load_app_config(
 ) -> Result<AppConfig, String> {
     let mut current = state.lock().map_err(|_| "配置锁不可用")?;
     if let Some(config) = current.as_ref() {
-        let mut view = config.clone();
-        strip_sync_fields(&mut view);
-        return Ok(view);
+        return Ok(config.clone());
     }
     let path = config_path(&app)?;
-    let had_application_config = path.exists();
     let mut config = read_config(&path)?;
-    // Keep local content available if the independent sync file needs repair.
-    // Retain legacy fields in memory/on disk until initialization succeeds.
-    let sync_ready = if had_application_config {
-        migrate_sync_fields(&mut config, |legacy, delay| {
-            sync_config::initialize(&app, legacy, delay)
-        })
-    } else {
-        sync_config::initialize(&app, None, None)
-    }
-    .is_ok();
+    strip_sync_fields(&mut config);
     ensure_workspace(&mut config, || {
         app.path()
             .document_dir()
@@ -370,47 +355,15 @@ fn load_app_config(
             .extra
             .insert("searchLaunchInitialized".into(), Value::Bool(true));
     }
-    if sync_ready {
-        write_config(&path, &config)?;
-    }
+    write_config(&path, &config)?;
     restore_window(&app, &config)?;
     *current = Some(config.clone());
-    strip_sync_fields(&mut config);
     Ok(config)
 }
 
 fn strip_sync_fields(config: &mut AppConfig) {
     config.extra.remove("github");
     config.app.extra.remove("autoRecordInterval");
-}
-
-fn migrate_sync_fields(
-    config: &mut AppConfig,
-    initialize: impl FnOnce(Option<github_client::GithubConfig>, Option<u32>) -> Result<(), String>,
-) -> Result<(), String> {
-    let legacy = config
-        .extra
-        .get("github")
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()
-        .map_err(|_| "旧同步账号配置格式错误，原文件已保留")?;
-    let delay = config
-        .app
-        .extra
-        .get("autoRecordInterval")
-        .map(|value| {
-            value
-                .as_u64()
-                .and_then(|v| u32::try_from(v).ok())
-                .ok_or("旧同步等待时间无效，原文件已保留")
-        })
-        .transpose()?;
-    initialize(
-        legacy.or_else(|| Some(github_client::GithubConfig::default())),
-        delay,
-    )?;
-    strip_sync_fields(config);
-    Ok(())
 }
 
 fn retain_unknown(previous: &Map<String, Value>, incoming: &mut Map<String, Value>) {
@@ -440,7 +393,7 @@ fn save_app_config(
     let _content = content_store::LOCK.lock().map_err(|_| "内容锁不可用")?;
     let mut current = state.lock().map_err(|_| "配置锁不可用")?;
     let path = config_path(&app)?;
-    let mut previous = match current.as_ref() {
+    let previous = match current.as_ref() {
         Some(config) => config.clone(),
         None => {
             let config = read_config(&path)?;
@@ -448,19 +401,9 @@ fn save_app_config(
             config
         }
     };
-    migrate_sync_fields(&mut previous, |legacy, delay| {
-        sync_config::initialize(&app, legacy, delay)
-    })?;
     let config = prepare_save(&previous, config)?;
-    let switched = config.workspace.current_path != previous.workspace.current_path;
-    if switched {
-        content_sync::binding_writable()?;
-    }
     write_config(&path, &config)?;
     *current = Some(config.clone());
-    if switched {
-        content_sync::binding_changed();
-    }
     Ok(config)
 }
 
@@ -518,7 +461,6 @@ pub fn run() {
         .setup(|app| {
             file_preview::setup(app.handle()).map_err(std::io::Error::other)?;
             browser_clipper::setup(app.handle())?;
-            content_sync::setup(app.handle());
             clip_tasks::setup(app.handle()).map_err(std::io::Error::other)?;
             // Initialize persisted state before the webview can display a stale page.
             let state = app.state::<ConfigState>();
@@ -528,7 +470,6 @@ pub fn run() {
             Ok(())
         })
         .manage(ConfigState::new(None))
-        .manage(github_client::GithubState::default())
         .plugin(tauri_plugin_opener::init())
         .on_window_event(|window, event| {
             if window.label() == "main"
@@ -544,16 +485,6 @@ pub fn run() {
         .manage(learning::LearningState::default())
         .manage(quick_read::QuickReadState::default())
         .invoke_handler(tauri::generate_handler![
-            content_sync::sync_exclude_attachment,
-            content_sync::sync_history,
-            content_sync::sync_restore,
-            content_sync::sync_status,
-            content_sync::sync_preview,
-            content_sync::sync_enable,
-            content_sync::sync_now,
-            content_sync::sync_pause,
-            content_sync::sync_conflicts,
-            content_sync::sync_resolve,
             content_store::content_load,
             content_store::content_save,
             explore::explore_run,
@@ -591,22 +522,13 @@ pub fn run() {
             models::delete_model,
             models::test_model,
             models::duplicate_model,
+            models::set_default_model,
             clip_tasks::clip_extraction_settings,
             clip_tasks::save_clip_extraction_settings,
             browser_clipper::take_clip_requests,
             browser_clipper::download_browser_extension,
             load_app_config,
-            save_app_config,
-            sync_config::load_sync_settings,
-            sync_config::save_sync_delay,
-            github_client::github_status,
-            github_client::github_begin_auth,
-            github_client::github_poll_auth,
-            github_client::github_cancel_auth,
-            github_client::github_list_repositories,
-            github_client::github_create_repository,
-            github_client::github_bind_repository,
-            github_client::github_disconnect
+            save_app_config
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -682,26 +604,6 @@ mod tests {
         assert!(ensure_workspace(&mut config, || Ok(conflict.clone())).is_err());
         assert!(config.workspace.current_path.is_none());
         assert_eq!(fs::read_to_string(conflict).unwrap(), "keep");
-    }
-
-    #[test]
-    fn failed_sync_migration_keeps_legacy_fields_for_retry() {
-        let mut config: AppConfig = serde_json::from_value(serde_json::json!({
-            "github":{"initialized":true,"user":{"login":"legacy"}},
-            "app":{"autoRecordInterval":10}
-        }))
-        .unwrap();
-        assert!(migrate_sync_fields(&mut config, |_, _| Err("disk unavailable".into())).is_err());
-        assert!(config.extra.contains_key("github"));
-        assert_eq!(config.app.extra["autoRecordInterval"], 10);
-        migrate_sync_fields(&mut config, |legacy, delay| {
-            assert_eq!(legacy.unwrap().user.unwrap().login, "legacy");
-            assert_eq!(delay, Some(10));
-            Ok(())
-        })
-        .unwrap();
-        assert!(!config.extra.contains_key("github"));
-        assert!(!config.app.extra.contains_key("autoRecordInterval"));
     }
 
     #[test]

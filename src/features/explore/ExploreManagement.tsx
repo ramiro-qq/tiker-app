@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { exploreAgent } from '../../shared/agent/explore';
 import type { ExploreConfiguration, LearningSkill } from '../../shared/agent/exploreContracts';
-import { availableAgentModels } from '../../shared/agent/modelPolicy';
+import { availableAgentModels, selectAgentModel } from '../../shared/agent/modelPolicy';
 import { models, type ModelSettings } from '../../services/models';
 import { content } from '../../services/content';
 import './ExploreManagement.css';
@@ -32,7 +32,8 @@ export default function ExploreManagement() {
   const [instruction, setInstruction] = useState('');
   const [proposal, setProposal] = useState<{ text: string; summary?: string } | null>(null);
   const [modelList, setModelList] = useState<ModelSettings[]>([]);
-  const [modelId, setModelId] = useState('');
+  const [manualModelId, setModelId] = useState('');
+  const modelId = selectAgentModel(modelList, manualModelId) ?? '';
   const [confirm, setConfirm] = useState('');
   const [editSkill, setEditSkill] = useState<LearningSkill | null>(null);
   const [editTags, setEditTags] = useState('');
@@ -57,8 +58,7 @@ export default function ExploreManagement() {
     void Promise.all([exploreAgent.configuration(), models.load()]).then(([next, config]) => {
       if (generation.current !== token) return;
       accept(next);
-      const eligible = availableAgentModels(config.models); setModelList(eligible);
-      setModelId(eligible[0]?.id ?? '');
+      setModelList(availableAgentModels(config.models));
     }).catch(error => { if (generation.current === token) setError(errorMessage(error)); })
       .finally(() => { if (generation.current === token) setBusy(false); });
     return () => { generation.current++; };

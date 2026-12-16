@@ -9,6 +9,10 @@ import { locateKeyword } from './search/locateKeyword';
 import { content } from '../services/content';
 import { cleanDocumentContent } from './editor/documentContent';
 
+const tocWidthKey = 'reader.tocWidth';
+const tocMin = 160, tocMax = 360;
+const clampTocWidth = (width: number) => Math.max(tocMin, Math.min(tocMax, Math.round(width)));
+
 export type ReaderState = 'default' | 'menu' | 'tags' | 'dark' | 'pdf' | 'image' | 'table';
 type Props = {
   searchKeyword?:string;
@@ -50,6 +54,15 @@ export default function Reader({ searchKeyword, document: file, onDocumentChange
   const [progress, setProgress] = useState(0);
   const [headings, setHeadings] = useState<{ text: string; id: string; level: number }[]>([]);
   const [activeHeading, setActiveHeading] = useState('');
+  const tocDrag = useRef<{ id: number; x: number; width: number } | null>(null);
+  const [tocWidth, setTocWidth] = useState(() => {
+    try { return clampTocWidth(Number(localStorage.getItem(tocWidthKey)) || 204); }
+    catch { return 204; }
+  });
+  const saveTocWidth = (width: number) => {
+    setTocWidth(width);
+    try { localStorage.setItem(tocWidthKey, String(width)); } catch { /* 仅在当前阅读器生效 */ }
+  };
   const [selectionTools, setSelectionTools] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
   useEffect(()=>{
@@ -87,6 +100,7 @@ export default function Reader({ searchKeyword, document: file, onDocumentChange
       updateProgress(scroll);
     });
     observer.observe(scroll);
+    if (titleInput.current) observer.observe(titleInput.current);
     return () => observer.disconnect();
   }, []);
   useEffect(() => { onDocumentChange?.({ title, content: html, tags }); }, [title, html, tags]);
@@ -151,7 +165,7 @@ export default function Reader({ searchKeyword, document: file, onDocumentChange
   const exportDocument = () => {
     if (!editorHandle.current) { setToast('编辑器正在加载，请稍后重试'); return; }
     const url = URL.createObjectURL(new Blob([`# ${title}\n\n${editorHandle.current.markdown()}`], { type: 'text/plain;charset=utf-8' }));
-    const link = document.createElement('a'); link.href = url; link.download = `${title}.md`; link.click();
+    const link = document.createElement('a'); link.href = url; link.download = `${title.trimEnd().replace(/(?:\.md)+$/i, '') || '未命名'}.md`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const actions: [LucideIcon, string][] = [[Copy, '复制'], [Download, '导出'], [Trash2, '删除文档']];
@@ -180,7 +194,32 @@ export default function Reader({ searchKeyword, document: file, onDocumentChange
         {saveError && <small role="alert">保存失败，请备份文档</small>}
         <Suspense fallback={<p role="status">正在加载编辑器…</p>}><DocumentEditor initialHtml={html} onChange={setHtml} editorRef={editor} handleRef={editorHandle} onReady={() => setEditorReady(true)} /></Suspense>
       </article>
-      <aside className="rd-toc"><strong>本文目录</strong><nav>{headings.map(h => <button key={h.id} data-level={h.level} style={{paddingLeft:(h.level - Math.min(...headings.map(item => item.level))) * 12}} className={activeHeading === h.id ? 'is-active' : ''} onClick={() => { setActiveHeading(h.id); const target=document.getElementById(h.id),scroll=scrollRef.current;if(target&&scroll)scrollToPosition(target.getBoundingClientRect().top-scroll.getBoundingClientRect().top+scroll.scrollTop); }}>{h.text}</button>)}</nav></aside>
+      <aside className="rd-toc" style={{ width: tocWidth }}>
+        <div className="rd-toc-resizer" role="separator" aria-label="调整本文目录宽度" tabIndex={0}
+          aria-orientation="vertical" aria-valuemin={tocMin} aria-valuemax={tocMax} aria-valuenow={tocWidth}
+          onPointerDown={e => {
+            if (!e.isPrimary || e.button !== 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            tocDrag.current = { id: e.pointerId, x: e.clientX, width: tocWidth };
+          }}
+          onPointerMove={e => {
+            const drag = tocDrag.current;
+            if (drag?.id === e.pointerId) setTocWidth(clampTocWidth(drag.width + drag.x - e.clientX));
+          }}
+          onLostPointerCapture={e => {
+            if (tocDrag.current?.id !== e.pointerId) return;
+            tocDrag.current = null;
+            saveTocWidth(tocWidth);
+          }}
+          onKeyDown={e => {
+            const step = e.shiftKey ? 32 : 8;
+            const next = e.key === 'ArrowLeft' ? tocWidth + step : e.key === 'ArrowRight' ? tocWidth - step
+              : e.key === 'Home' ? tocMin : e.key === 'End' ? tocMax : null;
+            if (next === null) return;
+            e.preventDefault();
+            saveTocWidth(clampTocWidth(next));
+          }} />
+        <strong>本文目录</strong><nav>{headings.map(h => <button key={h.id} data-level={h.level} style={{paddingLeft:(h.level - Math.min(...headings.map(item => item.level))) * 12}} className={activeHeading === h.id ? 'is-active' : ''} onClick={() => { setActiveHeading(h.id); const target=document.getElementById(h.id),scroll=scrollRef.current;if(target&&scroll)scrollToPosition(target.getBoundingClientRect().top-scroll.getBoundingClientRect().top+scroll.scrollTop); }}>{h.text}</button>)}</nav></aside>
     </div></div>
     <div className="rd-progress" aria-label={`阅读进度 ${Math.round(progress * 100)}%`} title={`已读 ${Math.round(progress * 100)}%`}>{Array.from({ length: 12 }, (_, i) => <button key={i} aria-label={`跳转到 ${Math.round(i / 11 * 100)}%`} className={i === Math.round(progress * 11) ? 'current' : i > progress * 11 ? 'unread' : ''} onClick={() => { const node = scrollRef.current; if (node) scrollToPosition((node.scrollHeight - node.clientHeight) * i / 11); }} />)}</div>
     {menuOpen && <div className="rd-menu" ref={menu} role="menu" onKeyDown={e => {

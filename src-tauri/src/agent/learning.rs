@@ -21,8 +21,8 @@ async fn complete_output(
     mut output: impl FnMut(&str) + Send,
 ) -> Result<String, String> {
     let (model, key) =
-        models::resolve(app, options.model_id.as_deref().filter(|id| !id.is_empty()))?
-            .ok_or("请先在设置 → 模型配置中添加并选择默认模型。")?;
+        models::resolve_custom(app, options.model_id.as_deref())?
+            .ok_or("请先在设置 → 模型配置中添加可用的自定义模型。")?;
     options.progress.send(
         step.0,
         step.1,

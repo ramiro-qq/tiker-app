@@ -15,6 +15,11 @@
 .qr-assistant{display:flex;gap:12px;align-items:flex-start}
 .qr-assistant>svg{flex-shrink:0;margin-top:5px;color:var(--ink-2)}
 .qr-assistant>div{flex:1;min-width:0}
+.qr-progress{font-size:var(--tz-font-ui);line-height:1.8;color:var(--ink-2);margin-bottom:8px;overflow-wrap:anywhere}
+.qr-progress summary{width:fit-content;cursor:pointer;border-radius:4px}
+.qr-progress summary:hover,.qr-progress summary:focus-visible{color:var(--blue);background:var(--blue-soft)}
+.qr-progress p{margin:4px 0 0 16px;font-size:var(--tz-font-meta)}
+.qr-stream{max-height:20vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--tz-font-ui);line-height:1.8}
 .qr-phase{display:flex;align-items:center;gap:8px;line-height:1.8;font-size:var(--tz-font-ui);margin-bottom:12px}
 .qr-file-card{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;padding:8px;max-width:520px}
 .qr-file-preview{flex:1;display:flex;align-items:center;gap:12px;min-width:0;padding:6px;text-align:left;background:transparent;border-radius:6px}
@@ -25,8 +30,10 @@
 .qr-resizer{flex:0 0 8px;cursor:col-resize;touch-action:none;background:var(--border-soft)}
 .qr-resizer:hover,.qr-resizer:focus-visible{background:var(--blue-soft)}
 .qr-result-panel{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;background:var(--surface)}
-.qr-result-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 24px;min-height:64px;flex-shrink:0}
-.qr-result-header h2{font-size:var(--tz-font-ui);font-weight:600;overflow-wrap:anywhere}.qr-result-header h2:focus-visible{color:var(--blue)}
+.qr-result-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 24px 4px;flex-shrink:0}
+.quick-read .tz-model-picker{margin-left:auto}
+.qr-result-header h2{margin:0;font-size:calc(var(--tz-font-ui) + 2px);font-weight:600;overflow-wrap:anywhere}
+.qr-source{margin:0 24px 12px;color:var(--ink-3);font-size:var(--tz-font-meta);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}.qr-result-header h2:focus-visible{color:var(--blue)}
 .qr-result-header>div{display:flex;gap:4px;flex-shrink:0}.qr-icon{display:grid;place-items:center;width:30px;height:30px;background:transparent;border-radius:6px;color:var(--ink-2);flex-shrink:0}
 .qr-result-body{flex:1;min-height:0;overflow:auto;padding:24px 28px;border-top:1px solid var(--border-soft)}
 .qr-spinner{animation:qr-spin 1.2s linear infinite;flex-shrink:0}@keyframes qr-spin{to{transform:rotate(360deg)}}

@@ -1,0 +1,29 @@
+.clip-browser{display:flex;flex-direction:column;min-height:0;flex:1;gap:8px}
+.clip-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.clip-scroll>section+section{margin-top:16px}
+.clip-scroll section>section{margin-top:6px}
+.clip-scroll section:has(.clip-grid)+section{margin-top:16px}
+.clip-bar,.clip-bar button,.clip-origin,.clip-meta{display:flex;align-items:center;gap:7px;color:var(--ink-2);font-size:12px}
+.clip-bar button{border:0;background:transparent;border-radius:5px;padding:0 5px;min-height:28px;white-space:nowrap;min-width:0}
+.clip-bar button:not([aria-expanded]){flex-shrink:0}
+.clip-bar strong,.clip-origin span,.clip-path,.clip-meta .clips-tag{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clip-bar strong{font-size:14px;color:var(--ink);font-weight:600}
+.clip-bar button:hover,.clip-bar button:focus-visible,.clip-tools button:focus-visible{color:var(--action-blue);background:var(--canvas)}
+.clip-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px;margin-top:7px}
+.clip-card{position:relative;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:9px}
+.clip-card-open{display:grid;width:100%;gap:8px;padding:12px;border:0;border-radius:inherit;color:var(--ink);background:transparent;text-align:left;grid-template-columns:minmax(0,1fr)}
+.clip-card:hover,.clip-card:focus-within{background:var(--canvas)}
+.clip-card-open:focus-visible strong,.clip-card-open:hover strong{color:var(--action-blue)}
+.clip-origin b{display:grid;place-items:center;width:19px;height:19px;flex:none;background:var(--tag-nordic-frost);color:var(--tag-nordic-frost-ink);border-radius:5px}
+.clip-card-open strong{font-weight:550;font-size:14px;line-height:20px;height:40px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.clip-meta{min-height:20px;gap:5px}
+.clip-meta .clips-tag{display:block;flex-shrink:1;font-size:11px}
+.clip-meta time{margin-left:auto;flex:none}
+.clip-path{font-size:12px;color:var(--ink-2)}
+.clip-tools{position:absolute;right:6px;top:7px;display:flex;background:var(--canvas);border-radius:6px}
+@media(hover:hover){
+  .clip-tools,.clip-remove{opacity:0;pointer-events:none}
+  .clip-card:hover .clip-tools,.clip-card:focus-within .clip-tools,.clip-bar:hover .clip-remove,.clip-bar:focus-within .clip-remove{opacity:1;pointer-events:auto}
+  .clip-card:hover .clip-origin,.clip-card:focus-within .clip-origin{padding-right:78px}
+}
+@media(hover:none){.clip-origin{padding-right:78px}.clip-tools{background:transparent}}

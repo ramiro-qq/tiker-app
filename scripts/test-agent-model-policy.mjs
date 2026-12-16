@@ -17,4 +17,8 @@ test('learning uses only configured available custom models in settings order', 
   assert.equal(selectAgentModel(available,'deleted'),'first');
   assert.equal(selectAgentModel([],null),null);
   assert.equal(list.length,5);
+  const reordered = availableAgentModels([list[0], list[4], list[3]]);
+  assert.equal(selectAgentModel(reordered,null),'second');
+  assert.equal(selectAgentModel(reordered,'first'),'first');
+  assert.equal(selectAgentModel(reordered,'offline'),'second');
 });

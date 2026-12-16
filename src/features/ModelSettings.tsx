@@ -47,7 +47,7 @@ function ModelDialog({ onClose, onSaved, existing, items }: { onClose: () => voi
         <label>Provider<select value={value.provider} onChange={e => { const provider = providers.find(p => p.id === e.target.value)!; setValue(v => ({ ...v, provider: provider.id, baseUrl: provider.baseUrl, model: provider.model })); }}>{providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <label>Base URL<input required type="url" value={value.baseUrl} placeholder="https://api.example.com/v1" onChange={e => setValue(v => ({ ...v, baseUrl: e.target.value }))} /><small>填写 API 基础地址，例如 https://api.example.com/v1。</small></label>
         <label>模型 ID<input required value={value.model} placeholder={providers.find(p => p.id === value.provider)?.model || '服务中实际可用的模型 ID'} onChange={e => setValue(v => ({ ...v, model: e.target.value }))} /></label>
-        <label>API Key{value.provider === 'ollama' ? '（可选）' : ''}<input type="password" autoComplete="new-password" required={!existing?.configured && value.provider !== 'ollama'} value={key} placeholder={existing?.configured ? '留空保留原密钥' : '请输入服务的 API Key'} onChange={e => setKey(e.target.value)} /><small>模型配置和密钥仅保存在本机 model.json，不参与 GitHub 同步。</small></label>
+        <label>API Key{value.provider === 'ollama' ? '（可选）' : ''}<input type="password" autoComplete="new-password" required={!existing?.configured && value.provider !== 'ollama'} value={key} placeholder={existing?.configured ? '留空保留原密钥' : '请输入服务的 API Key'} onChange={e => setKey(e.target.value)} /><small>模型配置和密钥仅保存在本机。</small></label>
       </fieldset>
       {error && <p role="alert" className="st-error">{error}</p>}
       {busy && <p role="status">正在测试模型连接，请稍候…</p>}
@@ -72,7 +72,7 @@ export default function ModelSettings() {
     void models.load().then(v => { if (active) setConfig(v); }).catch(e => { if (active) setError(errorText(e)); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [reload]);
-  const operate = async (action: 'remove' | 'test' | 'duplicate', model: Model) => {
+  const operate = async (action: 'remove' | 'test' | 'duplicate' | 'setDefault', model: Model) => {
     if (operating.current) return;
     operating.current = true;
     setBusy(true); setError('');
@@ -95,10 +95,11 @@ export default function ModelSettings() {
         <thead><tr><th scope="col">模型名称</th><th scope="col">Provider</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
         <tbody>
           {loading ? <tr><td colSpan={4} className="st-model-table-empty" role="status">正在读取模型配置…</td></tr> : config.models.length === 0 ? <tr><td colSpan={4} className="st-model-table-empty">暂无模型</td></tr> : config.models.map(model => <tr key={model.id}>
-            <td><strong>{model.name}</strong></td>
+            <td><strong>{model.name}</strong>{config.defaultModelId === model.id && <span className="st-model-default">默认</span>}</td>
             <td>{providers.find(p => p.id === model.provider)?.name ?? model.provider}</td>
             <td><span role="status" className={`st-model-status ${testingId === model.id ? '' : model.status === 'verified' ? 'is-verified' : model.status === 'unavailable' ? 'is-unavailable' : ''}`} title={testingId === model.id ? '正在测试模型连接' : model.status === 'verified' ? '最近一次连接测试成功' : model.status === 'unavailable' ? '最近一次连接测试失败，点击刷新可重新测试' : '点击刷新测试连接'}>{testingId === model.id ? '测试中…' : model.status === 'verified' ? '已验证' : model.status === 'unavailable' ? '不可用' : '未验证'}</span></td>
             <td><div className="st-model-actions">
+              {config.defaultModelId !== model.id && <button type="button" className="st-set-default" disabled={busy || model.status === 'unavailable' || (!model.configured && model.provider !== 'ollama')} aria-label={`将 ${model.name} 设为默认`} onClick={() => void operate('setDefault', model)}>设为默认</button>}
               <button type="button" className="st-model-icon" disabled={busy} title="刷新状态" aria-label={`测试 ${model.name} 可用状态`} onClick={() => void operate('test', model)}><ModelIcon name="refresh" /></button>
               <button type="button" className="st-model-icon" disabled={busy} title="复制" aria-label={`复制 ${model.name}`} onClick={() => void operate('duplicate', model)}><ModelIcon name="copy" /></button>
               <button type="button" className="st-model-icon" disabled={busy} title="编辑" aria-label={`编辑 ${model.name}`} onClick={() => setEditing(model)}><ModelIcon name="edit" /></button>

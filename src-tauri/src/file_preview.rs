@@ -515,32 +515,8 @@ fn serve_state(state: &PreviewState, request: Request<Vec<u8>>) -> Response<Vec<
     }
     response
 }
-pub(crate) fn sync_source(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
-    granted_path(app, id)
-}
 
-pub(crate) fn sync_register(
-    app: &tauri::AppHandle,
-    path: PathBuf,
-    name: &str,
-) -> Result<String, String> {
-    let id = register(app, path)?.grant_id;
-    let state = app.state::<PreviewState>();
-    state
-        .names
-        .lock()
-        .map_err(|_| "附件名称锁不可用")?
-        .insert(id.clone(), name.to_owned());
-    let grants = state.grants.lock().map_err(|_| "附件锁不可用")?;
-    let saved = Grants {
-        version: 1,
-        files: grants.clone(),
-        names: state.names.lock().map_err(|_| "附件名称锁不可用")?.clone(),
-    };
-    crate::content_store::atomic(&grants_path(app)?, &saved)?;
-    Ok(id)
-}
-pub(crate) fn sync_bytes(path: &std::path::Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_attachment_bytes(path: &std::path::Path) -> Result<Vec<u8>, String> {
     let file = open_regular(path)?;
     if file.metadata().map_err(|e| e.to_string())?.len() > 50 * 1024 * 1024 {
         return Err("附件超出 50 MiB".into());

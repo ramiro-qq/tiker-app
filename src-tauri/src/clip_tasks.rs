@@ -334,7 +334,6 @@ fn change<T>(
         .map_err(|_| "内容锁不可用")?;
     if let Ok(dir) = crate::content_store::directory(app) {
         crate::content_store::recover_content(&dir)?;
-        crate::content_sync::recover(app, &dir)?;
     }
     let state = app.state::<ClipTasks>();
     let mut data = state.data.lock().map_err(|_| "剪藏存储不可用")?;
@@ -343,7 +342,6 @@ fn change<T>(
     let result = update(&mut next)?;
     save_scoped(app, &next)?;
     *data = next;
-    crate::content_sync::edited();
     let _ = app.emit("clips:changed", ());
     Ok(result)
 }
@@ -931,103 +929,6 @@ pub async fn check_clip_links(
         .map_err(|_| "校正状态不可用")?
         .take();
     Ok(CheckBatch { results, cancelled })
-}
-/// Only stable archived data crosses devices. Task queues and extraction settings stay local.
-pub(crate) fn sync_export(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
-    let state = app.state::<ClipTasks>();
-    let mut data = state.data.lock().map_err(|_| "剪藏存储不可用")?;
-    refresh_archives(app, &mut data)?;
-    let tasks:Vec<_>=data.tasks.iter().filter(|t|t.state=="已归档").map(|t|serde_json::json!({"id":t.id,"url":t.url,"title":t.title,"summary":t.summary,"content":t.content,"notes":t.notes,"category":t.category,"tags":t.tags,"createdAt":t.created_at,"updatedAt":t.updated_at})).collect();
-    let categories: Vec<_> = data
-        .categories
-        .iter()
-        .map(|c| {
-            use sha2::{Digest, Sha256};
-            serde_json::json!({"id":format!("{:x}",Sha256::digest(c.as_bytes())),"title":c})
-        })
-        .collect();
-    Ok(serde_json::json!({"tasks":tasks,"categories":categories}))
-}
-fn synced_task(v: &serde_json::Value) -> Result<Task, String> {
-    let mut v = v.clone();
-    v["state"] = serde_json::json!("已归档");
-    v["requirements"] = serde_json::json!("");
-    v["error"] = serde_json::Value::Null;
-    v["revision"] = serde_json::json!(0);
-    v["metadataVersion"] = serde_json::json!(1);
-    v["draft"] = serde_json::Value::Null;
-    let t: Task = serde_json::from_value(v).map_err(|_| "远端剪藏格式无效")?;
-    valid_url(&t.url)?;
-    if t.title.trim().is_empty() {
-        return Err("剪藏标题不能为空".into());
-    }
-    if t.category != "待整理" {
-        category_path(&t.category)?;
-    }
-    Ok(t)
-}
-pub(crate) fn validate_sync(
-    tasks: &[serde_json::Value],
-    categories: &[serde_json::Value],
-) -> Result<(), String> {
-    for v in tasks {
-        synced_task(v)?;
-    }
-    for v in categories {
-        let title = v["title"].as_str().ok_or("类目格式无效")?;
-        if title != "待整理" {
-            category_path(title)?;
-        }
-    }
-    Ok(())
-}
-pub(crate) fn sync_check_import(
-    app: &tauri::AppHandle,
-    tasks: &[serde_json::Value],
-    categories: &[serde_json::Value],
-) -> Result<(), String> {
-    validate_sync(tasks, categories)?;
-    let state = app.state::<ClipTasks>();
-    let data = state.data.lock().map_err(|_| "剪藏存储不可用")?;
-    if tasks.iter().any(|v| {
-        data.tasks
-            .iter()
-            .any(|t| t.state != "已归档" && v["id"] == t.id)
-    }) {
-        return Err("远端归档与本地运行任务 ID 冲突，请先完成或删除对应本地任务".into());
-    }
-    Ok(())
-}
-pub(crate) fn sync_import(app: &tauri::AppHandle, value: &serde_json::Value) -> Result<(), String> {
-    let state = app.state::<ClipTasks>();
-    let mut data = state.data.lock().map_err(|_| "剪藏存储不可用")?;
-    refresh_archives(app, &mut data)?;
-    let mut next = data.clone();
-    next.tasks.retain(|t| t.state != "已归档");
-    for v in value["tasks"].as_array().ok_or("归档数据无效")? {
-        let mut v = v.clone();
-        v["state"] = serde_json::json!("已归档");
-        v["requirements"] = serde_json::json!("");
-        v["error"] = serde_json::Value::Null;
-        v["revision"] = serde_json::json!(0);
-        v["metadataVersion"] = serde_json::json!(1);
-        v["draft"] = serde_json::Value::Null;
-        let t = synced_task(&v)?;
-        if next.tasks.iter().any(|old| old.id == t.id) {
-            return Err("远端剪藏与本地运行任务 ID 冲突".into());
-        }
-        next.tasks.push(t);
-    }
-    next.categories = value["categories"]
-        .as_array()
-        .ok_or("类目数据无效")?
-        .iter()
-        .map(|v| v["title"].as_str().ok_or("类目格式无效").map(str::to_owned))
-        .collect::<Result<_, _>>()?;
-    save_scoped(app, &next)?;
-    *data = next;
-    let _ = app.emit("clips:changed", ());
-    Ok(())
 }
 
 fn refresh_archives(app: &tauri::AppHandle, data: &mut Store) -> Result<(), String> {

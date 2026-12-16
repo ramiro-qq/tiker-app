@@ -8,6 +8,7 @@ import {
   Compass,
   Plus,
   Archive,
+  Download,
   FileText,
   ListOrdered,
   CircleCheck,
@@ -553,6 +554,15 @@ export default function Learning({
       setStorageError("切换会话状态未能保存，请重试。");
     }
   }
+  function downloadMaterial(file: Material) {
+    const url = URL.createObjectURL(new Blob([file.markdown], { type: "text/markdown;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${(file.name.trim() || file.title.trim()).replace(/(?:\.md)+$/i, "")}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function beginArchive(file: Material, trigger: HTMLButtonElement) {
     if (!active || busy || (file.status && file.status !== "ready")) return;
     archiveTrigger.current = trigger;
@@ -989,7 +999,11 @@ export default function Learning({
               className="tz-materials"
               aria-label="学习材料"
             >
-              <button className="tz-close-preview tz-reader-close" aria-label="关闭材料预览" title="关闭预览，继续对话" onClick={closePreview}><X size={18} /></button>
+              <div className="tz-reader-actions">
+                <button aria-label="下载 Markdown" title="下载 Markdown" disabled={!selected.markdown} onClick={() => downloadMaterial(selected)}><Download size={18} /></button>
+                <button aria-label={`归档：${selected.title}`} title={selected.archived ? "已归档到文档资料库" : "归档到文档资料库"} disabled={busy || (!!selected.status && selected.status !== 'ready')} onClick={event => beginArchive(selected, event.currentTarget)}><Archive size={18} /></button>
+                <button className="tz-close-preview" aria-label="关闭材料预览" title="关闭预览，继续对话" onClick={closePreview}><X size={18} /></button>
+              </div>
               <div className="tz-material-workspace">
                 <>
                   <article

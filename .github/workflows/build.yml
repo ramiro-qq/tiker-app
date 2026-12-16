@@ -3,6 +3,7 @@ name: Build release candidates
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
   pull_request:
 
@@ -10,7 +11,28 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: node scripts/check-version.mjs
+      - id: check
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/release.mjs detect
+
   build:
+    needs: version
+    if: github.event_name != 'push' || github.ref_type == 'tag' || needs.version.outputs.tag != ''
     strategy:
       fail-fast: false
       matrix:
@@ -55,20 +77,18 @@ jobs:
       - run: npm run check:repository
       - run: npm run check:focus-styles
       - run: npm run test:extension
-      - run: npm run test:github
+      - run: npm run test:content
       - name: Test runtime and clean preparation
         run: |
           npm --prefix agent-runtime test
           node --experimental-strip-types --test scripts/test-explore-result.mjs scripts/test-prepare-agent-runtime.mjs
       - name: Prepare bundled runtime before Rust validates bundle resources
         run: node scripts/prepare-agent-runtime.mjs
+      - run: npm run package:extension
       - name: Rust library tests (native host)
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
       - name: Build candidate
         run: npm run tauri build -- --target ${{ matrix.target }}
-        env:
-          # Public OAuth identifier; no Client Secret is required.
-          GITHUB_CLIENT_ID: ${{ vars.GITHUB_CLIENT_ID }}
       - name: Hash and collect candidates
         shell: python
         run: |
@@ -89,3 +109,29 @@ jobs:
           name: tiker-${{ matrix.target }}
           path: release/${{ matrix.target }}/
           if-no-files-found: error
+          overwrite: true
+
+  release:
+    needs: [version, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    concurrency: tiker-${{ needs.version.outputs.tag }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: tiker-*
+          path: candidates
+      - run: node scripts/release.mjs prepare
+      - run: node scripts/release.mjs draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}

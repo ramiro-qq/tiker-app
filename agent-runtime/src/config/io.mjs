@@ -1,7 +1,6 @@
 import {
   mkdir,
   readFile,
-  writeFile,
   rename,
   open,
   rm,
@@ -84,11 +83,7 @@ export async function locked(roots, fn) {
         try {
           await mkdir(lock);
           acquired.push(lock);
-          await writeFile(
-            join(lock, "owner.json"),
-            JSON.stringify({ pid: process.pid }),
-            { mode: 0o600 },
-          );
+          await atomic(join(lock, "owner.json"), JSON.stringify({ pid: process.pid }));
           break;
         } catch (error) {
           if (error.code !== "EEXIST") throw error;

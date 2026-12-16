@@ -16,6 +16,28 @@ test('settings panels fill the content area with the fixed collapsed menu as the
     const url = new URL(process.env.SETTINGS_TEST_URL || process.env.READER_TEST_URL || 'http://127.0.0.1:1420/');
     browser('open', url.href); browser('wait','.app-navigation'); browser('click','.app-navigation [aria-label="设置"]');
     browser('wait', '.st-overview-content');
+    assert.equal(JSON.parse(browser('eval', `document.querySelectorAll('.st-library-actions button svg').length`)), 2);
+    assert.equal(JSON.parse(browser('eval', `/GitHub|同步与备份/i.test(document.querySelector('.st-settings').innerText)`)), false);
+    const checkFocus = selector => {
+      const focus = JSON.parse(browser('eval', `(() => {
+        const el = document.activeElement;
+        const style = getComputedStyle(el);
+        return [el.matches('${selector}'), style.outlineStyle, style.boxShadow];
+      })()`));
+      assert.deepEqual(focus, [true, 'none', 'none'], selector);
+    };
+    browser('click', '.st-library-actions button:first-child');
+    checkFocus('.st-library-actions button:first-child');
+    browser('press', 'Tab');
+    checkFocus('.st-library-actions button:last-child');
+    browser('set', 'viewport', '1180', '1000');
+    browser('click', '.st-model-heading button');
+    assert.equal(JSON.parse(browser('eval', `document.querySelector('.st-model-dialog')?.open ?? false`)), true, browser('eval', `document.activeElement.outerHTML.slice(0,120)`));
+    checkFocus('.st-model-dialog input');
+    browser('press', 'Shift+Tab');
+    checkFocus('.st-close');
+    browser('press', 'Escape');
+    checkFocus('.st-model-heading button');
     // Tauri declares a minimum window width of 980px.
     for (const width of [2554, 1920, 1440, 1180, 980]) {
       browser('set', 'viewport', String(width), '1000');

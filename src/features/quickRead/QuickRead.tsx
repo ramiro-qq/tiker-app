@@ -6,12 +6,33 @@ import { models, type ModelSettings } from '../../services/models';
 import { availableAgentModels, selectAgentModel } from '../../shared/agent/modelPolicy';
 import { analyzeArticle } from '../../services/quickRead';
 import { validateArticleInput } from './input';
-import { createArticleDocument, conversationWidth, type ArticleDocument } from './document';
+import { createArticleDocument, conversationWidth, splitQuickRead, type ArticleDocument } from './document';
 import Composer from '../learning/Composer';
 import { content } from '../../services/content';
 import { decodeSessions, encodeSessions, type ArticleTurn, type QuickReadSession, type QuickReadStore } from './sessions';
 import '../Learning.css';
 import './QuickRead.css';
+
+function ReadProgress({ turn, draft }: { turn: ArticleTurn; draft?: ReturnType<typeof splitQuickRead> }) {
+  const running = turn.state === 'running';
+  const analysis = draft?.analysis || turn.analysis;
+  const writing = !!draft?.markdown;
+  const preview = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (preview.current) preview.current.scrollTop = preview.current.scrollHeight;
+  }, [draft]);
+  return <>
+    {(running || turn.detail || analysis) && <details className="qr-progress" open={running && !writing}>
+      <summary>{running && !writing ? '正在分析' : '分析过程'}</summary>
+      {turn.detail && <p>{turn.detail}</p>}
+      {analysis ? <p>{analysis}</p> : running && !writing && <p>{turn.phase}</p>}
+    </details>}
+    {(!running || writing) && <p className={`qr-phase${turn.state === 'error' ? ' qr-error' : ''}`} role={turn.state === 'error' ? 'alert' : undefined}>
+      {running && <LoaderCircle size={14} className="qr-spinner"/>}{running ? '正在生成快读笔记…' : turn.phase}
+    </p>}
+    {writing && <div ref={preview} className="qr-stream" aria-live="off">{draft.markdown}</div>}
+  </>;
+}
 
 export default function QuickRead({ visible }: { visible: boolean }) {
   const libraryId = useSyncExternalStore(content.subscribe, () => content.getSnapshot().data.libraryId);
@@ -37,9 +58,11 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
   };
   const patch = (id: string, change: (session: QuickReadSession) => QuickReadSession) => commit({ ...current.current, sessions: current.current.sessions.map(session => session.id === id ? change(session) : session) });
   const setSelectedId = (id: string | null) => { if (current.current.activeId) patch(current.current.activeId, session => ({ ...session, selectedId: id })); };
+  const [drafts, setDrafts] = useState<Record<string, ReturnType<typeof splitQuickRead>>>({});
   const [text, setText] = useState('');
   const [modelList, setModelList] = useState<ModelSettings[]>([]);
-  const [modelId, setModelId] = useState<string | null>(null);
+  const [manualModelId, setModelId] = useState<string | null>(null);
+  const modelId = selectAgentModel(modelList, manualModelId);
   const [modelLoading, setModelLoading] = useState(true);
   const [modelError, setModelError] = useState('');
   const [error, setError] = useState('');
@@ -61,7 +84,7 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
     setModelLoading(true);
     return models.load().then(config => {
       const list = availableAgentModels(config.models);
-      setModelList(list); setModelId(current => selectAgentModel(list, current)); setModelError('');
+      setModelList(list); setModelError('');
     }).catch(reason => setModelError(`模型配置读取失败：${String(reason)}`))
       .finally(() => setModelLoading(false));
   };
@@ -103,18 +126,25 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
       const summary = await analyzeArticle(submitted, modelId, {
         signal: active.abort.signal,
         progress: event => {
-          if (controllers.current.get(sessionId) !== active || event.kind === 'response') return;
-          updateTurn(active.sessionId, active.id, {phase:event.label});
+          if (controllers.current.get(sessionId) !== active) return;
+          if (event.kind === 'response') {
+            const draft = splitQuickRead(event.response ?? '');
+            setDrafts(previous => ({ ...previous, [active.id]: draft }));
+          } else {
+            updateTurn(sessionId, active.id, {phase:event.label, detail:event.detail});
+          }
         },
       });
       if (controllers.current.get(sessionId) !== active) return;
-      const document = createArticleDocument(summary);
-      updateTurn(active.sessionId, active.id, {state:'ready',phase:'快读文件已生成',document});
+      const { analysis, markdown } = splitQuickRead(summary.markdown);
+      const document = createArticleDocument({ ...summary, markdown });
+      updateTurn(active.sessionId, active.id, {state:'ready',phase:'快读文件已生成',analysis,document});
       patch(sessionId, session => ({ ...session, title: session.turns.length === 1 ? document.title : session.title, selectedId: active.id }));
     } catch (reason) {
       if (controllers.current.get(sessionId) !== active || active.abort.signal.aborted) return;
       updateTurn(active.sessionId, active.id, {state:'error',phase:String(reason)});
     } finally {
+      setDrafts(({ [active.id]: _, ...rest }) => rest);
       if (controllers.current.get(sessionId) === active) controllers.current.delete(sessionId);
     }
   };
@@ -181,7 +211,7 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
         <div ref={messages} className="qr-messages" role="log" aria-label="快读对话列表" aria-live="polite">
           {turns.map(turn => <div className="qr-turn" key={turn.id}>
             <div className="tz-message user"><div className="tz-message-body qr-user-input">{turn.input}</div></div>
-            <div className="qr-assistant"><BookOpenText size={18}/><div><p className={`qr-phase${turn.state === 'error' ? ' qr-error' : ''}`} role={turn.state === 'error' ? 'alert' : undefined}>{turn.state === 'running' && <LoaderCircle size={14} className="qr-spinner"/>}{turn.phase}</p>
+            <div className="qr-assistant"><BookOpenText size={18}/><div><ReadProgress turn={turn} draft={drafts[turn.id]}/>
               {turn.document && <div className="qr-file-card"><button className="qr-file-preview" onClick={() => {setSelectedId(turn.id);setCopied(false);}} aria-label={`预览 ${turn.document.name}`}><FileText size={23}/><span><strong>{turn.document.name}</strong><small>Markdown · {turn.document.characters.toLocaleString()} 字原文</small></span></button><button className="qr-icon" aria-label={`下载 ${turn.document.name}`} onClick={() => download(turn.document!)}><Download size={17}/></button></div>}
               {(turn.state === 'stopped' || turn.state === 'error') && <button className="qr-retry" disabled={running} onClick={() => {setText(turn.input);input.current?.focus();}}>重新编辑并发送</button>}
             </div></div>
@@ -198,6 +228,7 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
           onKeyDown={event => {if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;event.preventDefault();setWidth(conversationWidth(event.key==='Home'?360:event.key==='End'?availableWidth:actualWidth+(event.key==='ArrowRight'?20:-20),availableWidth - 8));}}/>
         <aside id="qr-article-panel" className="qr-result-panel" aria-label="文章主要内容" onKeyDown={event => {if(event.key==='Escape'){event.stopPropagation();close();}}}>
           <header className="qr-result-header"><h2 ref={resultHeading} tabIndex={-1}>{selected.name}</h2><div><button className="qr-icon" aria-label={copied?'已复制':'复制总结'} onClick={() => void copy()}>{copied?<Check size={17}/>:<Copy size={17}/>}</button><button className="qr-icon" aria-label="下载文章文件" onClick={() => download(selected)}><Download size={17}/></button><button className="qr-icon" aria-label="关闭文章面板" onClick={close}><X size={19}/></button></div></header>
+          {selected.sourceUrl && <p className="qr-source" title={selected.sourceUrl}>{selected.sourceUrl}</p>}
           <div className="qr-result-body"><article className="qr-markdown" dangerouslySetInnerHTML={{__html:html}}/></div>
         </aside>
       </>}

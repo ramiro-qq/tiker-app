@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const version = JSON.parse(read('package.json')).version;
 assert.match(version, /^\d+\.\d+\.\d+$/, '桌面版本使用 major.minor.patch');
 assert.equal(JSON.parse(read('package-lock.json')).version, version, 'npm lock 版本不一致');

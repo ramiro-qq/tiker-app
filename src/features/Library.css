@@ -52,4 +52,22 @@
 
 .lb-search:has(input[readonly]),.lb-search input[readonly]{cursor:pointer}
 .lb-small:focus-visible{background:var(--blue-soft);color:var(--blue)}
-.lb-tree-row{position:relative}.lb-drop-before::before,.lb-drop-after::after{content:'';position:absolute;left:0;right:0;height:2px;background:var(--blue);pointer-events:none}.lb-drop-before::before{top:0}.lb-drop-after::after{bottom:0}.lb-tree-row.lb-drop-inside,.lb-drop-root{background:var(--blue-soft)}
+.lb-tree-row{position:relative;user-select:none;-webkit-user-select:none;touch-action:pan-y}
+.lb-dragging,.lb-dragging button{cursor:grabbing}
+.lb-drag-source{opacity:.38}
+.lb-drag-preview{position:fixed;top:0;left:0;z-index:1000;pointer-events:none;display:flex;align-items:center;gap:7px;max-width:240px;padding:7px 10px;border-radius:6px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font-size:var(--font-description)}
+.lb-drag-preview:empty{display:none}
+.lb-drag-preview span,.lb-location-trigger>span,.lb-cascade button{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-drop-before::before,.lb-drop-after::after,.lb-drop-root::after{content:'';display:block;height:10px;background:var(--blue);pointer-events:none;clip-path:polygon(0 0,7px 4px,100% 4px,100% 6px,7px 6px,0 100%)}
+.lb-drop-before::before,.lb-drop-after::after{position:absolute;left:0;right:0;z-index:1}
+.lb-drop-before::before{top:-6px}.lb-drop-after::after{bottom:-6px}.lb-drop-root::after{margin:-6px 0 -4px}
+.lb-dragging .lb-tree-row.lb-drop-inside{background:var(--blue-soft);color:var(--blue)}
+.lb-drop-inside::before{content:'';position:absolute;inset:0;border:1px dashed var(--blue);border-radius:inherit;pointer-events:none}
+.lb-cascade{margin-top:8px;border:1px solid var(--line);border-radius:6px;display:flex;overflow-x:auto}
+.lb-cascade-column{flex:1 0 48%;min-width:138px;padding:4px;max-height:220px;overflow:auto}
+.lb-cascade-column+.lb-cascade-column{border-left:1px solid var(--line)}
+.lb-cascade-column>div{display:flex;border-radius:4px}
+.lb-cascade button{background:transparent;text-align:left;height:32px;padding:0 8px;min-width:0;border-radius:4px;font-size:var(--font-ui)}
+.lb-cascade button[aria-pressed]{flex:1;width:100%}
+.lb-cascade button[aria-expanded]{flex:none}
+.lb-cascade .active,.lb-cascade button:hover,.lb-cascade button[aria-pressed=true]{background:var(--blue-soft);color:var(--blue)}

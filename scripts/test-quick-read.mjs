@@ -14,7 +14,13 @@ test('rejects empty, oversized and unsupported URL input before submitting', () 
   assert.match(validateArticleInput('https://'), /有效/);
 });
 
-const { createArticleDocument, conversationWidth } = await import('../src/features/quickRead/document.ts');
+const { createArticleDocument, conversationWidth, splitQuickRead } = await import('../src/features/quickRead/document.ts');
+test('快读在正文开始前只展示分析摘要，兼容直接输出正文的模型', () => {
+  assert.equal(splitQuickRead('分析摘').markdown, '');
+  assert.deepEqual(splitQuickRead('分析摘要：教程'), { analysis: '教程', markdown: '' });
+  assert.deepEqual(splitQuickRead('分析摘要：教程\r\n\n# 步骤'), { analysis: '教程', markdown: '# 步骤' });
+  assert.equal(splitQuickRead('# 文章\n正文').markdown, '# 文章\n正文');
+});
 test('only complete nonempty results become downloadable Markdown documents', async () => {
   assert.throws(() => createArticleDocument({ markdown: '  ', title: '空文章', sourceUrl: null, characters: 1 }), /完整/);
   const doc = createArticleDocument({markdown: '# 文章主旨\n\n重点内容',title:'粘贴的文章',sourceUrl:null,characters:20});

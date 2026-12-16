@@ -201,7 +201,7 @@ fn managed_source(dir: &Path, path: &str) -> Result<PathBuf, String> {
 }
 pub(crate) fn check_source(dir: &Path, node: &Value) -> Result<(), String> {
     if let Some(path) = node["sourcePath"].as_str() {
-        let bytes = crate::file_preview::sync_bytes(&managed_source(dir, path)?)?;
+        let bytes = crate::file_preview::read_attachment_bytes(&managed_source(dir, path)?)?;
         let expected = node["sourceFingerprint"]
             .as_str()
             .map(str::to_owned)
@@ -210,10 +210,10 @@ pub(crate) fn check_source(dir: &Path, node: &Value) -> Result<(), String> {
                     .as_str()
                     .map(|s| source_fingerprint(s.as_bytes()))
             })
-            .ok_or("归档源文件缺少指纹，请重新导入后同步")?;
+            .ok_or("归档源文件缺少指纹，请重新导入后保存")?;
         if source_fingerprint(&bytes) != expected {
             return Err(format!(
-                "外部文件冲突：{} 的归档文件已被修改。当前编辑内容和外部文件均已保留，请重新导入外部版本或恢复原文件后同步",
+                "外部文件冲突：{} 的归档文件已被修改。当前编辑内容和外部文件均已保留，请重新导入外部版本或恢复原文件后保存",
                 node["title"].as_str().unwrap_or("文档")
             ));
         }
@@ -247,7 +247,7 @@ struct ContentTransaction {
 pub(crate) fn apply_sources(dir: &Path, writes: &[SourceWrite]) -> Result<(), String> {
     for write in writes {
         let path = managed_source(dir, &write.path)?;
-        let existing = crate::file_preview::sync_bytes(&path)?;
+        let existing = crate::file_preview::read_attachment_bytes(&path)?;
         let actual = source_fingerprint(&existing);
         let new_hash = source_fingerprint(write.new_content.as_bytes());
         if actual == new_hash {
@@ -291,7 +291,7 @@ pub(crate) fn materialize_source(
     if changed {
         check_source(dir, old.unwrap())?;
         let path = managed_source(dir, &source)?;
-        let previous = crate::file_preview::sync_bytes(&path)?;
+        let previous = crate::file_preview::read_attachment_bytes(&path)?;
         let content = node["content"]
             .as_str()
             .ok_or("文档正文必须是文本")?
@@ -307,7 +307,7 @@ pub(crate) fn materialize_source(
     }
     if node.get("sourceFingerprint").is_none() {
         check_source(dir, node)?;
-        let bytes = crate::file_preview::sync_bytes(&managed_source(dir, &source)?)?;
+        let bytes = crate::file_preview::read_attachment_bytes(&managed_source(dir, &source)?)?;
         node["sourceFingerprint"] = json!(source_fingerprint(&bytes));
     }
     Ok(None)
@@ -322,7 +322,6 @@ pub fn content_load(
     let _guard = LOCK.lock().map_err(|_| "内容锁不可用")?;
     let dir = directory(&app)?;
     recover_content(&dir)?;
-    crate::content_sync::recover(&app, &dir)?;
     let marker = app
         .path()
         .app_data_dir()
@@ -351,7 +350,6 @@ pub fn content_save(
     let _guard = LOCK.lock().map_err(|_| "内容锁不可用")?;
     let dir = directory(&app)?;
     recover_content(&dir)?;
-    crate::content_sync::recover(&app, &dir)?;
     let mut snapshot = read(&dir)?;
     if snapshot.library_id != expected_library_id {
         return Err("资料库已切换，请重新加载后保存".into());
@@ -408,7 +406,6 @@ pub fn content_save(
         )?;
         recover_content(&dir)?;
     }
-    crate::content_sync::edited();
     let _ = app.emit("content:changed", ());
     Ok(snapshot)
 }

@@ -58,10 +58,11 @@ test('search result presentation, document tags, clip details and clip tag filte
   assert.match(evaluate("document.querySelector('.clips-modal-view').textContent"),/测试简介/);
   assert.equal(evaluate("!!document.querySelector('.search-clip-preview')"),false);
   browser('press','Escape');browser('press','Meta+k');browser('fill','.global-search input','测试');browser('wait','.knowledge-result-action');browser('click','.knowledge-sources button:last-child');browser('click','.knowledge-tag');
-  assert.equal(evaluate("document.querySelector('[aria-label=筛选收藏标签]').value"),'测试标签');
+  assert.equal(evaluate("document.querySelector('[role=combobox][aria-label=筛选收藏标签] span').textContent"),'测试标签');
   assert.match(evaluate("document.querySelector('.clips-content').textContent"),/测试收藏/);
   assert.doesNotMatch(evaluate("document.querySelector('.clips-content').textContent"),/其他收藏/);
-  browser('select','[aria-label=筛选收藏标签]','');
+  browser('click','[role=combobox][aria-label=筛选收藏标签]');
+  browser('click','[role=listbox][aria-label=筛选收藏标签] [role=option]:first-child');
   assert.match(evaluate("document.querySelector('.clips-content').textContent"),/其他收藏/);
   assert.equal(browser('errors').trim(),'');
  }finally{browser('close');}
