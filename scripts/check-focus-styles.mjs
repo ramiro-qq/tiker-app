@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const violations = [];
 async function scan(directory) {
@@ -23,7 +24,7 @@ async function scan(directory) {
     }
   }
 }
-await scan(new URL("../src", import.meta.url).pathname);
+await scan(fileURLToPath(new URL("../src", import.meta.url)));
 if (violations.length) {
   console.error("Focus styles violate AGENTS.md:\n" + violations.join("\n"));
   process.exitCode = 1;

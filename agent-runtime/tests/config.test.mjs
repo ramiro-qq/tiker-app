@@ -189,7 +189,9 @@ test("rejects missing resources, symlinks, scripts requiring execution and confl
     join(dir, "SKILL.md"),
     "---\nname: bad-skill\ndescription: Bad\n---\nMethod",
   );
-  await symlink("/etc/passwd", join(dir, "leak"));
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  await symlink(outside, join(dir, "leak"), process.platform === "win32" ? "junction" : "dir");
   await assert.rejects(
     store.dispatch("skill.import", { path: dir }),
     /symlink/i,

@@ -24,8 +24,13 @@ function notes() {
 function detect() {
   if (/^0+$/.test(BEFORE)) return;
   const previous = 'v' + JSON.parse(run('git', 'show', `${BEFORE}:package.json`)).version;
-  if (tag === previous) return;
-  assert(compare(tag, previous) > 0, '禁止回退版本');
+  if (tag === previous) {
+    const retry = run('git', 'log', '-1', '--format=%(trailers:key=Release-Retry,valueonly)');
+    if (retry !== tag) return;
+    assert(!run('git', 'tag', '--list', tag), '标签已创建，请重跑原发布任务');
+  } else {
+    assert(compare(tag, previous) > 0, '禁止回退版本');
+  }
   notes();
   appendFileSync(GITHUB_OUTPUT, `tag=${tag}\n`);
 }
