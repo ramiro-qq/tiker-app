@@ -41,7 +41,7 @@
 
 ### 下载选择
 
-桌面源码 **0.1.2**，剪藏扩展 **1.0.5**。安装包以 [Releases 附件](https://github.com/ramiro-qq/tiker-app/releases) 为准，详见[更新记录](CHANGELOG.md)。附件文件名带版本号，例如 `Tiker-0.1.1-macos-arm64.dmg`、`Tiker-0.1.1-windows-x64.exe`；浏览器扩展固定为 `Tiker-clipper.zip`，校验清单为 `SHA256SUMS.txt`。
+桌面源码 **0.1.3**，剪藏扩展 **1.0.5**。安装包以 [Releases 附件](https://github.com/ramiro-qq/tiker-app/releases) 为准，详见[更新记录](CHANGELOG.md)。附件文件名带版本号，例如 `Tiker-0.1.1-macos-arm64.dmg`、`Tiker-0.1.1-windows-x64.exe`；浏览器扩展固定为 `Tiker-clipper.zip`，校验清单为 `SHA256SUMS.txt`。
 
 - macOS：按芯片选择 Apple Silicon 或 Intel 版 DMG。应用尚未做 Apple 签名与公证，首次打开若提示"已损坏"，安装后执行 `xattr -dr com.apple.quarantine /Applications/Tiker.app` 即可正常启动。
 - Windows x64：EXE 或 MSI；Linux x64：AppImage、DEB 或 RPM。
