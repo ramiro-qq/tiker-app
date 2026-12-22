@@ -236,12 +236,12 @@ ol {
 .button-primary {
   background: var(--blue);
   color: #fff;
-  box-shadow: 0 10px 24px -12px rgba(49, 95, 232, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+
 }
 
 .button-primary:hover {
   background: var(--blue-strong);
-  box-shadow: 0 14px 30px -12px rgba(49, 95, 232, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+
 }
 
 .button-ghost {
@@ -258,7 +258,7 @@ ol {
 .button-light {
   background: #fff;
   color: var(--ink);
-  box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.5);
+
 }
 
 .button-light:hover {
@@ -578,9 +578,16 @@ ol {
 
 /* ---------- feature grid ---------- */
 
+.feature-card small {
+  color: var(--blue-strong);
+  font-size: 0.75rem;
+  vertical-align: middle;
+  margin-left: 0.5em;
+}
+
 .feature-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
   gap: 20px;
 }
 
@@ -1256,17 +1263,20 @@ ol {
   }
 }
 
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  background-color: #dce8ff;
+  color: #153c9e;
+}
+
 @media (max-width: 560px) {
   .container {
     padding: 0 20px;
   }
 
   .hero h1 {
-    font-size: 2.05rem;
-  }
-
-  .hero h1 br {
-    display: none;
+    font-size: min(9vw, 2.4rem);
   }
 
   .hero-lead {

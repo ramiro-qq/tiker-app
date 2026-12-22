@@ -20,7 +20,14 @@ export async function openFile(grantId: string): Promise<PreviewFile> {
   if (!file) throw new Error('浏览器刷新后需重新选择原文件；桌面应用可持久保存附件引用。');
   return { sessionId: crypto.randomUUID(), fileId: grantId, name: file.name, size: file.size, mime: file.type, format: detectFormat(file.name, file.type), revision: `${file.size}-${file.lastModified}`, url: URL.createObjectURL(file) };
 }
+export async function openContentFile(content: string, name: string): Promise<PreviewFile> {
+  const response = await fetch(content);
+  const blob = await response.blob();
+  const mime = content.slice(5, content.indexOf(';')) || blob.type;
+  return { sessionId: `content:${crypto.randomUUID()}`, fileId: `content:${name}`, name, size: blob.size, mime, format: detectFormat(name, mime), revision: `${blob.size}-${content.length}`, url: URL.createObjectURL(blob) };
+}
 export async function closeFile(file: PreviewFile) {
+  if (file.sessionId.startsWith('content:')) { URL.revokeObjectURL(file.url); return; }
   if (isTauri()) await invoke('close_preview', { sessionId: file.sessionId });
   else URL.revokeObjectURL(file.url);
 }

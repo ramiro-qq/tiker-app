@@ -33,6 +33,6 @@ export class PreviewError extends Error {
 }
 export function failureMessage(error: unknown): string {
   if (error instanceof PreviewError) return error.message;
-  if (error instanceof Error && error.name === 'PasswordException') return '文件已加密，请使用系统应用打开。';
+  if (error instanceof Error && error.name === 'PasswordException') return '文件已加密，暂不支持预览。';
   return error instanceof Error ? error.message : String(error);
 }

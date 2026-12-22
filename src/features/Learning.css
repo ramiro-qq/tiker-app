@@ -200,7 +200,13 @@
   height: 100%;
   min-width: 0;
   display: grid;
-  grid-template-columns: var(--tz-history-width) minmax(0, 1fr);
+  background: var(--nav);
+  grid-template-columns: var(--tz-history-width) minmax(0, 1fr) 0px 0px;
+  grid-template-rows: minmax(0, 1fr);
+}
+.tz-workbench > .tz-history {
+  background: var(--submenu-bg);
+  border-radius: var(--radius-workspace) 0 0 var(--radius-workspace);
 }
 .tz-history {
   background: var(--tz-soft);
@@ -266,7 +272,8 @@
   min-width: 0;
   min-height: 0;
   padding: 28px 0;
-  border-right: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 0 var(--radius-workspace) var(--radius-workspace) 0;
   position: relative;
 }
 .tz-messages {
@@ -379,6 +386,9 @@
 }
 .tz-materials {
   position: relative;
+  grid-column: 4;
+  background: var(--surface);
+  border-radius: var(--radius-workspace);
   container: learning-materials / inline-size;
   padding: 24px 0;
   display: flex;
@@ -939,8 +949,14 @@
 
 /* Conversation owns progress and results. The reader opens only on a material click. */
 .tz-workbench.has-preview {
-  min-width: 0;
-  grid-template-columns: var(--tz-history-width) clamp(360px, var(--tz-chat-width, 620px), calc(100% - var(--tz-history-width) - var(--tz-preview-min-width))) minmax(var(--tz-preview-min-width), 1fr);
+  --tz-available: calc(100% - var(--tz-history-width) - var(--workspace-gutter));
+  grid-template-columns: var(--tz-history-width) minmax(0, 1fr) var(--workspace-gutter)
+    clamp(var(--tz-preview-min-width), calc(var(--tz-available) - var(--tz-chat-width)), calc(var(--tz-available) - 360px));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tz-workbench:not(:has(.tz-conversation-resizer:active)) {
+    transition: grid-template-columns 280ms ease, grid-template-rows 280ms ease;
+  }
 }
 .tz-workbench:not(.has-preview) .tz-conversation {
   width: 100%;
@@ -1021,7 +1037,7 @@
   align-items: center;
   gap: 12px;
 }
-.tz-reader-actions button,
+.tz-reader-actions > button:not(.preview-control),
 .tz-close-preview {
   display: grid;
   place-items: center;
@@ -1032,7 +1048,7 @@
   color: var(--muted);
   background: var(--surface);
 }
-.tz-reader-actions button:enabled:is(:hover, :focus-visible),
+.tz-reader-actions > button:not(.preview-control):enabled:is(:hover, :focus-visible),
 .tz-close-preview:hover, .tz-close-preview:focus-visible,
 .tz-delete-session:hover, .tz-delete-session:focus-visible {
   background: var(--tz-soft);
@@ -1199,23 +1215,14 @@
 .tz-queued-input > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--tz-font-ui); }
 .tz-input-queue button { flex-shrink: 0; display: grid; place-items: center; width: 22px; height: 28px; padding: 0; background: transparent; color: var(--muted); }
 .tz-input-queue button:hover, .tz-input-queue button:focus-visible { background: transparent; color: var(--blue); }
-.tz-empty-conversation {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  color: var(--blue);
+.tz-workbench > .tz-home {
+  background: var(--surface);
+  border-radius: 0 var(--radius-workspace) var(--radius-workspace) 0;
 }
-.tz-empty-conversation h2 {
-  font-size: var(--tz-font-title);
-  font-weight: 600;
-  color: var(--ink);
-}
-.tz-empty-conversation p {
+.tz-home-notice {
+  color: var(--ink-3);
   font-size: var(--tz-font-ui);
-  color: var(--muted);
+  line-height: 1.8;
 }
 .tz-delete-feedback {
   position: absolute;
@@ -1239,20 +1246,14 @@
 }
 
 @media (max-width: 1300px) {
-  .tz-workbench { grid-template-columns: var(--tz-history-width) minmax(0, 1fr); }
   .tz-workbench:not(.has-preview) .tz-conversation { --tz-conversation-gutter: 24px; padding: 24px 0 28px; }
-  .tz-workbench.has-preview {
-    min-width: 0;
-    grid-template-columns: var(--tz-history-width) clamp(360px, var(--tz-chat-width, 620px), calc(100% - var(--tz-history-width) - var(--tz-preview-min-width))) minmax(var(--tz-preview-min-width), 1fr);
-  }
 }
 @media (max-width: 1100px) {
-  .tz-workbench { grid-template-columns: var(--tz-history-width) minmax(0, 1fr); }
-  .tz-workbench.has-preview { grid-template-columns: var(--tz-history-width) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
-  .tz-conversation-resizer { display: none; }
-  .tz-workbench.has-preview .tz-history { grid-row: 1 / -1; }
+  .tz-workbench, .tz-workbench.has-preview { grid-template-columns: var(--tz-history-width) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 0px 0px; }
+  .tz-workbench.has-preview { grid-template-rows: minmax(0, 1fr) var(--workspace-gutter) calc((100% - var(--workspace-gutter)) / 2); }
+  .tz-workbench .tz-history { grid-row: 1 / -1; }
   .tz-workbench.has-preview .tz-conversation { grid-column: 2; grid-row: 1; padding: 16px 0; --tz-conversation-gutter: 24px; }
-  .tz-workbench.has-preview .tz-materials { grid-column: 2; grid-row: 2; border-top: 1px solid var(--line); }
+  .tz-workbench .tz-materials { grid-column: 2; grid-row: 3; }
   .tz-results { margin-left: 0; }
   .tz-result { padding: 10px; }
   .tz-material-toolbar { padding: 0 16px; }
@@ -1357,10 +1358,13 @@
 .tz-card-preview:focus-visible { color: var(--blue); }
 .tz-document-card :is(.tz-card-archive, .tz-card-open):is(:hover, :focus-visible) { background: var(--tz-soft); color: var(--ink); }
 .tz-document-card button:disabled { opacity: .4; cursor: default; }
-.tz-reader-actions { position: absolute; top: 24px; right: 28px; display: flex; z-index: 2; }
-.tz-reader-actions button { width: 44px; height: 44px; }
-.tz-reader-actions button:disabled { opacity: .4; cursor: default; }
-.tz-document > h1 { padding-right: 140px; min-height: 44px; flex-shrink: 0; display: flex; align-items: center; }
+.tz-reader-actions { position: absolute; top: 24px; right: 28px; display: flex; align-items: center; z-index: 2; }
+.tz-reader-actions > button:not(.preview-control) { width: 44px; height: 44px; }
+.tz-reader-actions > button:not(.preview-control):disabled { opacity: .4; cursor: default; }
+.tz-document > h1 { padding-right: 164px; min-height: 44px; flex-shrink: 0; display: flex; align-items: center; }
+@container learning-materials (max-width: 360px) {
+  .tz-document > h1 { padding: 24px 0 0; }
+}
 @media (max-width: 1100px) { .tz-conversation-resizer { display: none; } }
 
 /* The decorative orbit is exported from the current Pencil background, not UI. */

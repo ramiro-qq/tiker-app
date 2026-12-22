@@ -47,6 +47,7 @@ import { uniqueTitle, type LibraryNode } from "./library/model";
 import { SessionRuns } from "../shared/agent/sessionRuns";
 import { models, type ModelSettings } from "../services/models";
 import { defaultPreferences } from "./learning/preferences";
+import PreviewControls from "../components/PreviewControls";
 import "./Learning.css";
 import learningBackdrop from "../assets/learning-backdrop.webp";
 import ArchiveLocation from "./learning/ArchiveLocation";
@@ -196,6 +197,7 @@ export default function Learning({
     const style = getComputedStyle(workbench);
     return Math.max(360, workbench.clientWidth
       - parseFloat(style.getPropertyValue('--tz-history-width'))
+      - parseFloat(style.getPropertyValue('--workspace-gutter'))
       - parseFloat(style.getPropertyValue('--tz-preview-min-width')));
   };
   const resizeStart = useRef<{x: number; width: number} | null>(null);
@@ -230,15 +232,27 @@ export default function Learning({
   const active = store.sessions.find(
     (s) => s.id === store.activeId && !s.deletedAt,
   );
-  const selected = previewMaterial(active, preview);
+  const currentMaterial = previewMaterial(active, preview);
+  const [closingMaterial, setClosingMaterial] = useState<Material | null>(null);
+  const selected = currentMaterial ?? closingMaterial;
+  useEffect(() => {
+    if (!closingMaterial) return;
+    if (currentMaterial || !active) {
+      setClosingMaterial(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setClosingMaterial(null), 280);
+    return () => window.clearTimeout(timer);
+  }, [closingMaterial, currentMaterial, active?.id]);
   const busy =
     !!active &&
     (running.current.has(active.id) ||
       active.status === "classifying" ||
       active.status === "research");
   function closePreview() {
-    if (selected && documentRef.current) readingPositions.current.set(selected.id, documentRef.current.scrollTop);
+    if (currentMaterial && documentRef.current) readingPositions.current.set(currentMaterial.id, documentRef.current.scrollTop);
     const fileId = preview?.fileId;
+    setClosingMaterial(selected ?? null);
     setPreview(null);
     requestAnimationFrame(() => {
       const card = Array.from(
@@ -251,13 +265,13 @@ export default function Learning({
   }
   function openMaterial(fileId: string) {
     if (!active?.files.some((file) => file.id === fileId)) return;
-    if (selected && documentRef.current) readingPositions.current.set(selected.id, documentRef.current.scrollTop);
+    if (currentMaterial && documentRef.current) readingPositions.current.set(currentMaterial.id, documentRef.current.scrollTop);
     setPreview({ sessionId: active.id, fileId });
     patch(active.id, (session) => ({ ...session, selectedId: fileId }));
   }
   useEffect(() => {
-    if (selected && documentRef.current) documentRef.current.scrollTop = readingPositions.current.get(selected.id) ?? 0;
-  }, [selected?.id]);
+    if (currentMaterial && documentRef.current) documentRef.current.scrollTop = readingPositions.current.get(currentMaterial.id) ?? 0;
+  }, [currentMaterial?.id]);
   function commit(next: LearningStore) {
     if (!mounted.current || content.getSnapshot().data.libraryId !== libraryScope.current) throw new Error('资料库已切换，原操作已停止。');
     if (unreadable.current)
@@ -746,7 +760,7 @@ export default function Learning({
           </div>
         </main>
       ) : (
-        <div className={`tz-workbench${selected ? " has-preview" : ""}`} style={{ "--tz-chat-width": `${conversationWidth}px` } as CSSProperties}>
+        <div className={`tz-workbench${currentMaterial ? " has-preview" : ""}`} style={{ "--tz-chat-width": `${conversationWidth}px` } as CSSProperties}>
           <aside className="tz-history">
             <button className="tz-primary tz-new" onClick={newLearning}>
               <Plus size={15} />
@@ -792,6 +806,25 @@ export default function Learning({
               })}
             </div>
           </aside>
+          {active.messages.length === 0 && active.status === "idle" ? (
+            <main className="tz-home" aria-label="学习对话">
+              <div className="tz-home-guide">
+                <div className="tz-badge"><Sparkles size={26} /></div>
+                <h1>这次想弄懂什么？</h1>
+                <Composer
+                  home
+                  inputPlaceholder="输入想了解的知识或问题…"
+                  value={input}
+                  setValue={setInput}
+                  onSend={send}
+                  busy={false}
+                  {...modelPickerProps}
+                  inputRef={inputRef}
+                />
+                <p className="tz-home-notice">说说想学的知识、已有基础，或遇到的困惑。</p>
+              </div>
+            </main>
+          ) : (
           <section
             className={`tz-conversation${decision ? ` tz-decision tz-${active.status}` : ""}`}
             ref={conversationRef}
@@ -802,13 +835,6 @@ export default function Learning({
               followMessages.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
               setAwayFromLatest(!followMessages.current);
             }}>
-              {active.messages.length === 0 && active.status === "idle" && (
-                <div className="tz-empty-conversation">
-                  <Sparkles size={28} />
-                  <h2>这次想弄懂什么？</h2>
-                  <p>说说想学的知识、已有基础，或遇到的困惑。</p>
-                </div>
-              )}
               {active.messages.map((m, i) => {
                 const process = conversationTrace(active.messages, traces[active.id] ?? [], m.id);
                 const processFiles = process.run?.state === 'done' && !(traces[active.id] ?? []).some(run => run.startedAt > process.run!.startedAt) ? active.files : [];
@@ -971,7 +997,7 @@ export default function Learning({
               onStop={() => stopTask(active.id)}
               inputRef={inputRef}
             />
-            {selected && <div className="tz-conversation-resizer" role="separator" aria-label="调整对话区域宽度" aria-orientation="vertical" aria-valuemin={360} aria-valuemax={conversationMaxWidth()} aria-valuenow={Math.round(conversationRef.current?.getBoundingClientRect().width ?? conversationWidth)} tabIndex={0}
+            {currentMaterial && <div className="tz-conversation-resizer" role="separator" aria-label="调整对话区域宽度" aria-orientation="vertical" aria-valuemin={360} aria-valuemax={conversationMaxWidth()} aria-valuenow={Math.round(conversationRef.current?.getBoundingClientRect().width ?? conversationWidth)} tabIndex={0}
               onPointerDown={event => {
                 if (event.button !== 0) return;
                 resizeStart.current = { x: event.clientX, width: conversationRef.current?.getBoundingClientRect().width ?? conversationWidth };
@@ -993,16 +1019,18 @@ export default function Learning({
                 setConversationWidth(event.key === 'Home' ? 360 : event.key === 'End' ? max : Math.max(360, Math.min(max, width + (event.key === 'ArrowRight' ? 20 : -20))));
               }} />}
           </section>
+          )}
           {selected && (
             <section
               id="tz-material-panel"
-              className="tz-materials"
+              className="tz-materials workspace-preview"
+              inert={!currentMaterial}
               aria-label="学习材料"
             >
               <div className="tz-reader-actions">
                 <button aria-label="下载 Markdown" title="下载 Markdown" disabled={!selected.markdown} onClick={() => downloadMaterial(selected)}><Download size={18} /></button>
                 <button aria-label={`归档：${selected.title}`} title={selected.archived ? "已归档到文档资料库" : "归档到文档资料库"} disabled={busy || (!!selected.status && selected.status !== 'ready')} onClick={event => beginArchive(selected, event.currentTarget)}><Archive size={18} /></button>
-                <button className="tz-close-preview" aria-label="关闭材料预览" title="关闭预览，继续对话" onClick={closePreview}><X size={18} /></button>
+                <PreviewControls visible={visible} onCollapse={closePreview} collapseClass="tz-close-preview" />
               </div>
               <div className="tz-material-workspace">
                 <>

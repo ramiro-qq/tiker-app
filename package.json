@@ -10,8 +10,8 @@
     "tauri": "tauri",
     "generate:icons": "node scripts/generate-app-icons.mjs",
     "package:extension": "node scripts/package-extension.mjs",
-    "predev": "npm run generate:icons && npm run package:extension && node scripts/copy-preview-assets.mjs",
-    "prebuild": "npm run check:version && npm run check:focus-styles && npm run generate:icons && npm run package:extension && node scripts/copy-preview-assets.mjs",
+    "predev": "npm run generate:icons && npm run package:extension && node scripts/copy-preview-assets.mjs && node scripts/copy-whiteboard-assets.mjs",
+    "prebuild": "npm run check:version && npm run check:focus-styles && npm run generate:icons && npm run package:extension && node scripts/copy-preview-assets.mjs && node scripts/copy-whiteboard-assets.mjs",
     "test:quick-read": "node --experimental-strip-types --test scripts/test-quick-read.mjs",
     "test:extension": "node --test scripts/test-extension.mjs",
     "test:preview": "node --experimental-strip-types --test scripts/test-preview.mjs",
@@ -38,6 +38,7 @@
     "test:explore": "node --experimental-strip-types --test scripts/test-explore-result.mjs scripts/test-prepare-agent-runtime.mjs && npm --prefix agent-runtime test"
   },
   "dependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
     "@mermaid-js/tiny": "12.3.0",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2",
@@ -60,7 +61,8 @@
     "marked": "18.2.0",
     "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "simple-mind-map": "0.14.0-fix.3"
   },
   "devDependencies": {
     "@napi-rs/canvas": "1.1.1",

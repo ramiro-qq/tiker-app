@@ -1,8 +1,9 @@
 /* Extracted from ai_reader.pen — 01.01 visual specification. */
 @font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url('/fonts/inter/InterVariable.woff2') format('woff2')}
 :root {
-  --bg: #F7F8FA;
-  --side: #F2F3F5;
+  --bg: #F5F5F5;
+  --side: var(--bg);
+  --submenu-bg: #FAFAFA;
   --panel: #FFFFFF;
   --border: #E2E4E8;
   --border-soft: #ECEEF1;
@@ -78,8 +79,8 @@
   --line-height-ui: 1.45; --line-height-reading: 1.7;
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
   --space-5: 20px; --space-6: 24px; --space-7: 28px; --space-8: 32px; --space-10: 40px;
-  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-input: 16px; --radius-search: 20px; --radius-workspace: 24px;
-  --navigation-width: 72px; --navigation-item-size: 44px; --workspace-gutter: 16px;
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-input: 16px; --radius-search: 20px; --radius-workspace: 12px;
+  --navigation-width: 72px; --navigation-item-size: 44px; --workspace-gutter: 8px;
   --motion-duration: 160ms; --motion-ease: ease-out;
   --muted: var(--ink-2); --line: var(--border); --surface: var(--panel); --canvas: var(--bg); --nav: var(--side);
   --blue: var(--accent); --blue-soft: var(--accent-soft); --selected: var(--accent-soft); --green: var(--ok);
@@ -89,6 +90,7 @@
 :root[data-theme=dark] {
   --bg: #25272C;
   --side: #191B1F;
+  --submenu-bg: var(--bg);
   --panel: #202226;
   --border: #383B42;
   --border-soft: #2C2F35;

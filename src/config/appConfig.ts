@@ -8,6 +8,7 @@ export interface AppConfig {
     language: "zh-CN";
     theme: ThemeMode;
     launchPage: LaunchPage;
+    closeAction?: 'ask' | 'tray' | 'exit';
     fontSize: "small" | "medium" | "large";
   };
   workspace: { currentPath: string | null; recentPaths: string[] };

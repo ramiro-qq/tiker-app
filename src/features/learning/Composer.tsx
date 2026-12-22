@@ -22,6 +22,7 @@ export default function Composer({
   enterToSend = false,
   allowQueue = true,
   sendLabel = "开始探索",
+  leading,
 }: {
   label?: string;
   modelLabel?: string;
@@ -43,6 +44,7 @@ export default function Composer({
   onRefreshModels: () => void;
   home?: boolean;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  leading?: React.ReactNode;
 }) {
   return (
     <form
@@ -69,6 +71,7 @@ export default function Composer({
       />
       {modelError && <p className="tz-model-error" role="alert">{modelError}</p>}
       <div>
+        {leading}
         {!enterToSend && <span className="tz-send-hint">Ctrl + Enter 发送</span>}
         <label className="tz-model-picker">
           <Sparkles className="tz-model-icon" size={14} aria-hidden="true" />

@@ -1,3 +1,6 @@
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { useEffectEvent } from 'react';
 import { flushSync } from "react-dom";
 import { useDialogKeyboard } from "./hooks/useDialogKeyboard";
 import Navigation from "./components/Navigation";
@@ -119,6 +122,56 @@ function App({ initialConfig, initialConfigError }: { initialConfig: AppConfig; 
     }).catch(error => setClipperError(`剪藏连接失败：${String(error)}`));
     return () => { disposed = true; stop?.(); };
   }, []);
+  const closeDialog = useRef<HTMLDialogElement>(null);
+  const closing = useRef(false);
+  const [closeError, setCloseError] = useState('');
+  const [createRequested, setCreateRequested] = useState(false);
+  const finishClose = async (action: 'tray' | 'exit') => {
+    if (closing.current || workspaceSwitching) return;
+    closing.current = true;
+    try {
+      if (action === 'exit') await content.flush();
+      const current = configRef.current;
+      if (!initialConfigError && (!current.app.closeAction || (closeError && current.app.closeAction !== 'ask'))) {
+        const next = { ...current, app: { ...current.app, closeAction: action } };
+        await queueConfigSave(next);
+        configRef.current = next;
+        setConfig(next);
+      }
+      await invoke('finish_close', { minimize: action === 'tray' });
+      closeDialog.current?.close();
+    } catch (error) {
+      setCloseError(String(error));
+      closeDialog.current?.showModal();
+    } finally { closing.current = false; }
+  };
+  const requestClose = useEffectEvent(() => {
+    if (workspaceSwitching || closing.current || closeDialog.current?.open) return;
+    setCloseError('');
+    const action = configRef.current.app.closeAction;
+    if (action === 'exit' || action === 'tray') void finishClose(action);
+    else closeDialog.current?.showModal();
+  });
+  const trayAction = useEffectEvent((action: string) => {
+    if (workspaceSwitching || closing.current) return;
+    closeDialog.current?.close();
+    setSearchOpen(false);
+    setWelcome(false);
+    if (action === 'create') {
+      setLibraryVisible(true);
+      setCreateRequested(true);
+      navigate('library');
+    } else if (action === 'search' || action === 'explore' || action === 'settings') navigate(action);
+  });
+  useEffect(() => {
+    if (!isTauri()) return;
+    const main = getCurrentWindow();
+    const subscriptions = [
+      main.onCloseRequested(event => { event.preventDefault(); requestClose(); }),
+      main.listen<string>('tray-action', event => trayAction(event.payload)),
+    ];
+    return () => { for (const subscription of subscriptions) void subscription.then(stop => stop()); };
+  }, []);
   const reading = view === "reader";
   const dark = resolvedDark || (reading && readerState === "dark");
   return <div className={`app-shell${dark ? " shell-dark" : ""}`}>
@@ -135,7 +188,7 @@ function App({ initialConfig, initialConfigError }: { initialConfig: AppConfig; 
         </div>}
         {clipperError && <div className="config-status app-status" role="alert">{clipperError}</div>}
         {(configError || saving) && <div className="config-status app-status config-save-status" role={configError ? 'alert' : 'status'}>{configError || '正在保存设置…'}</div>}
-        {(view === "library" || view === "bookmarks" || reading) && <Library onSearch={() => {setSearchOpen(true);setSearchReset(v=>v+1);}} tagRequest={tagRequest?.source==="documents"?tagRequest:undefined} searchKeyword={searchKeyword || undefined} initialDocumentId={documentId} documentOpenVersion={documentOpenVersion} key={view === "bookmarks" ? "bookmarks" : "library"} initialScope={view === "bookmarks" ? "我的收藏" : undefined} darkMode={resolvedDark} saveKey={config.shortcuts.save} visible={libraryVisible} onToggle={() => setLibraryVisible(v => !v)} onWelcome={() => setWelcome(true)} initialState={reading ? readerState : undefined} />}
+        {(view === "library" || view === "bookmarks" || reading) && <Library createRequested={createRequested} onCreateHandled={() => setCreateRequested(false)} onSearch={() => {setSearchOpen(true);setSearchReset(v=>v+1);}} tagRequest={tagRequest?.source==="documents"?tagRequest:undefined} searchKeyword={searchKeyword || undefined} initialDocumentId={documentId} documentOpenVersion={documentOpenVersion} key={view === "bookmarks" ? "bookmarks" : "library"} initialScope={view === "bookmarks" ? "我的收藏" : undefined} darkMode={resolvedDark} saveKey={config.shortcuts.save} visible={libraryVisible} onToggle={() => setLibraryVisible(v => !v)} onWelcome={() => setWelcome(true)} initialState={reading ? readerState : undefined} />}
         <Clips openRequest={clipOpenRequest} tagRequest={tagRequest?.source==="clips"?tagRequest:undefined} visible={view === "clips"} clipRequest={clipRequests[0]} onClipRequestConsumed={() => setClipRequests(current => current.slice(1))} />
         {view === "plugins" && <Plugins />}
         <Suspense fallback={view === "quickRead" ? <div className="empty-state">正在打开快读…</div> : null}><QuickRead visible={view === "quickRead"} /></Suspense>
@@ -144,6 +197,17 @@ function App({ initialConfig, initialConfigError }: { initialConfig: AppConfig; 
         <Suspense fallback={null}><SearchView shortcut={config.shortcuts.search} visible={searchOpen} onClose={()=>setSearchOpen(false)} resetVersion={searchReset} onOpenClip={(result)=>{setSearchOpen(false);setClipOpenRequest({id:result.id,version:Date.now()});setView("clips");}} onOpenTag={(source,tag)=>{setSearchOpen(false);setDocumentId(undefined);setSearchKeyword('');setTagRequest({source,tag,version:Date.now()});setView(source==="documents"?"library":"clips");}} onOpenDocument={(id,keyword)=>{setSearchOpen(false);setDocumentId(id);setDocumentOpenVersion(v=>v+1);setSearchKeyword(keyword);openReader();}} /></Suspense>
       </div>
     </>}
+    <dialog ref={closeDialog} className="close-choice" aria-labelledby="close-title" onCancel={e => { if (closing.current) e.preventDefault(); }}>
+      <h2 id="close-title">关闭 Tiker</h2>
+      <p>最小化到托盘后，Tiker 将继续在后台运行。</p>
+      {!config.app.closeAction && <p>将记住本次选择，可在「设置 → 通用」中修改。</p>}
+      {closeError && <p role="alert">{closeError}</p>}
+      <div>
+        <button onClick={() => { if (!closing.current) closeDialog.current?.close(); }}>取消</button>
+        <button onClick={() => void finishClose('exit')}>退出 Tiker</button>
+        <button className="primary-button" onClick={() => void finishClose('tray')}>最小化到托盘</button>
+      </div>
+    </dialog>
   </div>;
 }
 export default App;

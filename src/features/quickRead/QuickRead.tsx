@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { BookOpenText, Check, Copy, Download, FileText, LoaderCircle, Plus, Trash2, X } from 'lucide-react';
+import { BookOpenText, Check, ChevronDown, Copy, Download, FileText, Globe, LoaderCircle, Plus, Trash2, X } from 'lucide-react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { models, type ModelSettings } from '../../services/models';
 import { availableAgentModels, selectAgentModel } from '../../shared/agent/modelPolicy';
-import { analyzeArticle } from '../../services/quickRead';
+import { analyzeArticle, type QuickReadScope } from '../../services/quickRead';
 import { validateArticleInput } from './input';
 import { createArticleDocument, conversationWidth, splitQuickRead, type ArticleDocument } from './document';
 import Composer from '../learning/Composer';
+import PreviewControls from '../../components/PreviewControls';
 import { content } from '../../services/content';
 import { decodeSessions, encodeSessions, type ArticleTurn, type QuickReadSession, type QuickReadStore } from './sessions';
 import '../Learning.css';
@@ -60,6 +61,7 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
   const setSelectedId = (id: string | null) => { if (current.current.activeId) patch(current.current.activeId, session => ({ ...session, selectedId: id })); };
   const [drafts, setDrafts] = useState<Record<string, ReturnType<typeof splitQuickRead>>>({});
   const [text, setText] = useState('');
+  const [scope, setScope] = useState<QuickReadScope>('page');
   const [modelList, setModelList] = useState<ModelSettings[]>([]);
   const [manualModelId, setModelId] = useState<string | null>(null);
   const modelId = selectAgentModel(modelList, manualModelId);
@@ -78,8 +80,15 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
   const resizing = useRef<{x: number; width: number} | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const running = turns.some(turn => turn.state === 'running');
-  const selected = turns.find(turn => turn.id === selectedId)?.document;
-  const panelOpen = !!selected;
+  const [closingId, setClosingId] = useState<string | null>(null);
+  const selected = turns.find(turn => turn.id === (selectedId ?? closingId))?.document;
+  const panelOpen = !!selectedId && !!selected;
+  useEffect(() => {
+    if (!closingId) return;
+    if (selectedId) { setClosingId(null); return; }
+    const timer = setTimeout(() => setClosingId(null), 280);
+    return () => clearTimeout(timer);
+  }, [closingId, selectedId]);
   const loadModels = () => {
     setModelLoading(true);
     return models.load().then(config => {
@@ -96,7 +105,7 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
     observer.observe(root.current);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => { if (selectedId && visible) resultHeading.current?.focus(); }, [selectedId, visible]);
+  useEffect(() => { if (selectedId && visible) resultHeading.current?.focus({ preventScroll: true }); }, [selectedId, visible]);
   useEffect(() => { if (messages.current) messages.current.scrollTop = messages.current.scrollHeight; }, [turns.length, running, store.activeId]);
   const html = useMemo(() => DOMPurify.sanitize(marked.parse(selected?.markdown ?? '', { async: false }), {
     ALLOWED_TAGS: ['h1', 'h2', 'h3', 'h4', 'p', 'ul', 'ol', 'li', 'strong', 'em', 'blockquote', 'code', 'pre', 'br', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'del'], ALLOWED_ATTR: [],
@@ -108,22 +117,22 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
     controllers.current.delete(active.sessionId); active.abort.abort();
     updateTurn(active.sessionId, active.id, {state:'stopped', phase:'已停止，未生成文件。可重新发送文章。'});
   };
-  const close = () => { setSelectedId(null); requestAnimationFrame(() => input.current?.focus()); };
+  const close = () => { setClosingId(selectedId ?? null); setSelectedId(null); requestAnimationFrame(() => input.current?.focus()); };
   const submit = async () => {
     if ((current.current.activeId && controllers.current.has(current.current.activeId)) || modelLoading || storageError) return;
-    const issue = validateArticleInput(text);
+    const issue = validateArticleInput(text, scope);
     if (issue || !modelId) { setError(issue || '请先在设置 → 模型配置中添加可用的自定义模型。'); return; }
     const sessionId = current.current.activeId ?? crypto.randomUUID();
     const active = { id: crypto.randomUUID(), sessionId, abort: new AbortController() };
     const submitted = text.trim();
     controllers.current.set(sessionId, active);
-    const turn: ArticleTurn = {id:active.id,input:submitted,state:'running',phase:'正在读取文章并生成快读文件…'};
+    const turn: ArticleTurn = {id:active.id,input:submitted,state:'running',scope,phase:scope === 'site' ? '正在遍历网站页面并生成快读文件…' : '正在读取文章并生成快读文件…'};
     const existing = current.current.sessions.find(session => session.id === sessionId);
     if (existing) patch(sessionId, session => ({ ...session, title: session.turns.length ? session.title : submitted.slice(0, 40), updatedAt: Date.now(), turns: [...session.turns, turn] }));
     else commit({ activeId: sessionId, sessions: [{ id: sessionId, title: submitted.slice(0, 40), updatedAt: Date.now(), turns: [turn] }, ...current.current.sessions] });
     setText(''); setError(''); setSelectedId(null); setCopied(false);
     try {
-      const summary = await analyzeArticle(submitted, modelId, {
+      const summary = await analyzeArticle(submitted, modelId, scope, {
         signal: active.abort.signal,
         progress: event => {
           if (controllers.current.get(sessionId) !== active) return;
@@ -148,7 +157,7 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
       if (controllers.current.get(sessionId) === active) controllers.current.delete(sessionId);
     }
   };
-  const resetInput = () => { setText(''); setError(''); setCopied(false); requestAnimationFrame(() => input.current?.focus()); };
+  const resetInput = () => { setText(''); setError(''); setCopied(false); setScope('page'); requestAnimationFrame(() => input.current?.focus()); };
   const newSession = () => {
     if (storageError) return;
     const empty = current.current.sessions.find(session => !session.turns.length);
@@ -183,7 +192,15 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
   };
   const composer = (home: boolean) => <Composer home={home} value={text} setValue={setText} onSend={() => void submit()} busy={running} onStop={() => stop()}
     modelId={modelId} availableModels={modelList} modelsLoading={modelLoading} modelError={modelError} onSelectModel={setModelId} onRefreshModels={() => { if (!running) void loadModels(); }} inputRef={input}
-    label="文章链接或内容" modelLabel="快读模型" inputPlaceholder="粘贴文章链接，或在这里放入文章内容…" maxLength={160000} enterToSend allowQueue={false} sendLabel="分析文章"/>;
+    label="文章链接或内容" modelLabel="快读模型" inputPlaceholder={scope === 'site' ? '粘贴网站链接，将遍历同一网站下的页面…' : '粘贴文章链接，或在这里放入文章内容…'} maxLength={160000} enterToSend allowQueue={false} sendLabel="分析文章"
+    leading={<label className="tz-model-picker qr-scope-picker" title="选择快读范围">
+      {scope === 'site' ? <Globe className="tz-model-icon" size={14} aria-hidden="true"/> : <FileText className="tz-model-icon" size={14} aria-hidden="true"/>}
+      <select aria-label="快读范围" value={scope} disabled={running} onChange={event => setScope(event.target.value as QuickReadScope)}>
+        <option value="page">单个网页</option>
+        <option value="site">整个网站</option>
+      </select>
+      <ChevronDown size={14} aria-hidden="true"/>
+    </label>}/>;
   const actualWidth = conversationWidth(width, availableWidth - 8);
   return <section className={`tz-root quick-read${panelOpen ? ' has-panel' : ''}`} style={{'--qr-chat-width':`${actualWidth}px`} as CSSProperties} hidden={!visible} aria-label="快读">
     {storageError && <div className="tz-storage-error" role="alert">{storageError}<button onClick={() => {
@@ -212,13 +229,14 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
           {turns.map(turn => <div className="qr-turn" key={turn.id}>
             <div className="tz-message user"><div className="tz-message-body qr-user-input">{turn.input}</div></div>
             <div className="qr-assistant"><BookOpenText size={18}/><div><ReadProgress turn={turn} draft={drafts[turn.id]}/>
-              {turn.document && <div className="qr-file-card"><button className="qr-file-preview" onClick={() => {setSelectedId(turn.id);setCopied(false);}} aria-label={`预览 ${turn.document.name}`}><FileText size={23}/><span><strong>{turn.document.name}</strong><small>Markdown · {turn.document.characters.toLocaleString()} 字原文</small></span></button><button className="qr-icon" aria-label={`下载 ${turn.document.name}`} onClick={() => download(turn.document!)}><Download size={17}/></button></div>}
-              {(turn.state === 'stopped' || turn.state === 'error') && <button className="qr-retry" disabled={running} onClick={() => {setText(turn.input);input.current?.focus();}}>重新编辑并发送</button>}
+              {turn.document && <div className="qr-file-card"><button className="qr-file-preview" onClick={() => {setSelectedId(turn.id);setCopied(false);}} aria-label={`预览 ${turn.document.name}`}><FileText size={23}/><span><strong>{turn.document.name}</strong><small>{turn.document.pages && turn.document.pages > 1 ? `${turn.document.pages} 页 · ` : ''}Markdown · {turn.document.characters.toLocaleString()} 字原文</small></span></button><button className="qr-icon" aria-label={`下载 ${turn.document.name}`} onClick={() => download(turn.document!)}><Download size={17}/></button></div>}
+              {(turn.state === 'stopped' || turn.state === 'error') && <button className="qr-retry" disabled={running} onClick={() => {setText(turn.input);setScope(turn.scope === 'site' ? 'site' : 'page');input.current?.focus();}}>重新编辑并发送</button>}
             </div></div>
           </div>)}
         </div>
         <div className="qr-conversation-input">{error && <p className="qr-error" role="alert">{error}</p>}{composer(false)}</div>
       </div>
+      <div className="qr-preview-slot" inert={!panelOpen}>
       {selected && <>
         <div className="qr-resizer" role="separator" aria-label="调整快读对话区域宽度" aria-controls="qr-article-panel" aria-orientation="vertical" aria-valuemin={360} aria-valuemax={Math.max(360, availableWidth - 408)} aria-valuenow={Math.round(actualWidth)} tabIndex={0}
           onPointerDown={event => {if (event.button !== 0) return;resizing.current={x:event.clientX,width:conversation.current?.getBoundingClientRect().width ?? actualWidth};event.currentTarget.setPointerCapture(event.pointerId);event.preventDefault();}}
@@ -226,12 +244,13 @@ function QuickReadWorkspace({ visible, storageKey }: { visible: boolean; storage
           onPointerUp={event => {resizing.current=null;if(event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);}}
           onPointerCancel={() => {resizing.current=null;}} onLostPointerCapture={() => {resizing.current=null;}}
           onKeyDown={event => {if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;event.preventDefault();setWidth(conversationWidth(event.key==='Home'?360:event.key==='End'?availableWidth:actualWidth+(event.key==='ArrowRight'?20:-20),availableWidth - 8));}}/>
-        <aside id="qr-article-panel" className="qr-result-panel" aria-label="文章主要内容" onKeyDown={event => {if(event.key==='Escape'){event.stopPropagation();close();}}}>
-          <header className="qr-result-header"><h2 ref={resultHeading} tabIndex={-1}>{selected.name}</h2><div><button className="qr-icon" aria-label={copied?'已复制':'复制总结'} onClick={() => void copy()}>{copied?<Check size={17}/>:<Copy size={17}/>}</button><button className="qr-icon" aria-label="下载文章文件" onClick={() => download(selected)}><Download size={17}/></button><button className="qr-icon" aria-label="关闭文章面板" onClick={close}><X size={19}/></button></div></header>
+        <aside id="qr-article-panel" className="qr-result-panel workspace-preview" aria-label="文章主要内容" onKeyDown={event => {if(event.key==='Escape' && !event.defaultPrevented && !event.currentTarget.classList.contains('is-fullscreen')){event.stopPropagation();close();}}}>
+          <header className="qr-result-header"><h2 ref={resultHeading} tabIndex={-1}>{selected.name}</h2><div><button className="qr-icon" aria-label={copied?'已复制':'复制总结'} onClick={() => void copy()}>{copied?<Check size={17}/>:<Copy size={17}/>}</button><button className="qr-icon" aria-label="下载文章文件" onClick={() => download(selected)}><Download size={17}/></button><PreviewControls visible={visible} onCollapse={close}/></div></header>
           {selected.sourceUrl && <p className="qr-source" title={selected.sourceUrl}>{selected.sourceUrl}</p>}
           <div className="qr-result-body"><article className="qr-markdown" dangerouslySetInnerHTML={{__html:html}}/></div>
         </aside>
       </>}
+      </div>
     </>}
     </div>
   </section>;

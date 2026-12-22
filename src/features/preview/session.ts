@@ -20,10 +20,13 @@ export class EngineSession {
   private position: PreviewPosition = { version: 1 };
   private timer?: ReturnType<typeof setTimeout>;
   start(grantId: string, host: Omit<PreviewHost, 'file' | 'signal'>, onFile: (file: PreviewFile) => void) {
-    this.pending = this.mount(grantId, host, onFile); return this.pending as Promise<{ actions: import('./contracts').PreviewAction[] }>;
+    return this.startFile(() => this.dependencies.openFile(grantId), host, onFile);
   }
-  private async mount(grantId: string, host: Omit<PreviewHost, 'file' | 'signal'>, onFile: (file: PreviewFile) => void) {
-    const file = await this.dependencies.openFile(grantId); this.file = file;
+  startFile(file: PreviewFile | (() => Promise<PreviewFile>), host: Omit<PreviewHost, 'file' | 'signal'>, onFile: (file: PreviewFile) => void) {
+    this.pending = this.mount(file, host, onFile); return this.pending as Promise<{ actions: import('./contracts').PreviewAction[] }>;
+  }
+  private async mount(source: PreviewFile | (() => Promise<PreviewFile>), host: Omit<PreviewHost, 'file' | 'signal'>, onFile: (file: PreviewFile) => void) {
+    const file = typeof source === 'function' ? await source() : source; this.file = file;
     if (this.disposed) throw new DOMException('已取消', 'AbortError');
     onFile(file); this.dependencies.validateSize(file.format, file.size);
     const engine = await this.dependencies.createEngine(file); this.engine = engine;

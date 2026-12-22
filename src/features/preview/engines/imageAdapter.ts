@@ -14,8 +14,8 @@ export function createAdapter(): PreviewEngineAdapter {
       finally { await reader?.cancel(); }
       const { imageDimensions } = await import('../imageDimensions'); const dimensions = imageDimensions(header.subarray(0, length));
       abortCheck(ctx.signal);
-      if (!dimensions) throw new PreviewError('unsupported', '无法安全识别图片尺寸，请使用系统应用打开。');
-      if (dimensions.width * dimensions.height > 40_000_000) throw new PreviewError('limit', '图片超过 4000 万像素，请使用系统应用打开。');
+      if (!dimensions) throw new PreviewError('unsupported', '无法安全识别图片尺寸。');
+      if (dimensions.width * dimensions.height > 40_000_000) throw new PreviewError('limit', '图片超过 4000 万像素，暂不支持预览。');
       await new Promise<void>((resolve, reject) => { const abort = () => { if (img) img.src = ''; reject(new DOMException('已取消', 'AbortError')); }; ctx.signal.addEventListener('abort', abort, { once: true }); img!.onload = () => { ctx.signal.removeEventListener('abort', abort); resolve(); }; img!.onerror = () => { ctx.signal.removeEventListener('abort', abort); reject(new PreviewError('corrupt', '图片损坏或当前系统不支持此格式。')); }; img!.src = ctx.file.url; });
       if (ctx.signal.aborted) return { actions: [] }; ctx.element.append(img); ctx.emit({ type: 'warning', message: `${img.naturalWidth} × ${img.naturalHeight} 像素` }); return { actions: ['zoom', 'rotate'] }; },
     async execute(command) { if (command.type === 'zoom') scale = Math.max(.25, Math.min(4, command.scale)); else if (command.type === 'rotate') rotation = command.degrees; else return 'unsupported'; apply(); return 'applied'; },

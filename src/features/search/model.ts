@@ -1,5 +1,7 @@
 import type { LibraryNode } from '../library/model';
 import type { ClipTask } from '../../services/clipTasks';
+import { mindmapText } from '../mindmap/snapshot.ts';
+import { whiteboardText } from '../whiteboard/snapshot.ts';
 export type SearchResult = { id: string; title: string; body: string; html: string; source: 'documents' | 'clips'; location: string; tags: string[]; url?: string; score: number };
 export function plainText(html: string): string {
  const clean=html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n)));
@@ -9,7 +11,7 @@ export function searchKnowledge(nodes: LibraryNode[], clips: ClipTask[], query: 
  const term=query.trim().toLocaleLowerCase(); if(!term)return [];
  const seen=new Set<string>();
  const candidates: Omit<SearchResult,'score'>[]=[
-  ...nodes.filter(n=>n.kind!=='folder').map(n=>({id:n.id,title:n.title,body:plainText(n.content),html:n.content,source:'documents' as const,location:nodes.find(p=>p.id===n.parentId)?.title||'我的资料库',tags:n.tags})),
+  ...nodes.filter(n=>n.kind!=='folder').map(n=>({id:n.id,title:n.title,body:n.kind==='mindmap'?mindmapText(n.content):n.kind==='whiteboard'?whiteboardText(n.content):plainText(n.content),html:n.kind==='whiteboard'||n.kind==='mindmap'?'':n.content,source:'documents' as const,location:nodes.find(p=>p.id===n.parentId)?.title||'我的资料库',tags:n.tags})),
   ...clips.filter(c=>c.state==='已归档').map(c=>({id:c.id,title:c.title,body:plainText(c.summary),html:c.summary,source:'clips' as const,location:c.category||c.url,tags:c.tags,url:c.url}))
  ];
  return candidates.flatMap(n=>{

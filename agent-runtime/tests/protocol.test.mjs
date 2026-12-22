@@ -7,10 +7,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-function launch() {
+function launch(modelDelay = 0) {
+  const args = [fileURLToPath(new URL("../dist/main.mjs", import.meta.url))];
+  if (modelDelay) {
+    // 在宿主回包交给运行时之前推进计时器，不需要真实等待数分钟。
+    const setup = `
+      import { mock } from 'node:test';
+      mock.timers.enable({ apis: ['setTimeout'] });
+      process.stdin.prependListener('data', chunk => {
+        if (chunk.toString().includes('"id":"host-')) mock.timers.tick(${modelDelay});
+      });
+    `;
+    args.unshift('--import', 'data:text/javascript,' + encodeURIComponent(setup));
+  }
   const child = spawn(
     process.execPath,
-    [fileURLToPath(new URL("../dist/main.mjs", import.meta.url))],
+    args,
     { stdio: ["pipe", "pipe", "pipe"] },
   );
   const queue = [],
@@ -35,7 +47,7 @@ function launch() {
   };
 }
 test(
-  "standalone bundled process exchanges config, model callback, progress and recoverable errors",
+  "bundled process accepts a 150-second model callback and continues handling requests",
   { timeout: 15000 },
   async () => {
     const root = await mkdtemp(join(tmpdir(), "tiker-rpc-"));
@@ -43,7 +55,7 @@ test(
       appDataRoot: join(root, "app"),
       libraryRoot: join(root, "lib"),
     };
-    const rpc = launch();
+    const rpc = launch(150_000);
     try {
       rpc.send({
         id: 1,
@@ -83,6 +95,7 @@ test(
           });
         } else if (m.method === "progress") gotProgress = true;
         else if (m.id === 2) {
+          assert.equal(m.error, undefined, m.error?.message);
           assert.equal(m.result.status, "clarify");
           assert.deepEqual(m.result.files, []);
           break;
@@ -102,6 +115,29 @@ test(
     }
   },
 );
+test("model watchdog rejects overdue calls and ignores late replies", { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "tiker-rpc-timeout-"));
+  const rpc = launch(331_000);
+  try {
+    const roots = { appDataRoot: root + "/app", libraryRoot: root + "/lib" };
+    rpc.send({ id: 1, method: "run", params: { ...roots, sessionId: "s", text: "你好", modelId: "m" } });
+    for (;;) {
+      const m = await rpc.next();
+      if (m.method === "progress") continue;
+      if (m.method === "host.model") {
+        rpc.send({ id: m.id, result: { content: "{}" } });
+        continue;
+      }
+      assert.equal(m.id, 1);
+      assert.match(m.error.message, /等待模型响应超时/);
+      break;
+    }
+    rpc.send({ id: 2, method: "config", params: { ...roots, action: "get" } });
+    assert.equal((await rpc.next()).id, 2);
+  } finally {
+    rpc.stop();
+  }
+});
 test(
   "process accepts cancellation while model response is pending",
   { timeout: 15000 },

@@ -115,7 +115,29 @@ jobs:
             echo "APPLE_TEAM_ID=$APPLE_NOTARIZE_TEAM" >> "$GITHUB_ENV"
           fi
       - name: Build candidate
-        run: npm run tauri build -- --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          args=(--target "${{ matrix.target }}")
+          if [[ "$RUNNER_OS" == macOS && -n "$APPLE_SIGNING_CERT" ]]; then
+            # 使用导入的正式证书，而非默认的临时签名。
+            args+=(--config '{"bundle":{"macOS":{"signingIdentity":null}}}')
+          fi
+          npm run tauri build -- "${args[@]}"
+      - name: Verify macOS app inside DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          images=(src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
+          [[ ${#images[@]} == 1 && -f "${images[0]}" ]]
+          mount_dir=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${images[0]}"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          app="$mount_dir/Tiker.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if [[ -n "$APPLE_SIGNING_CERT" ]]; then
+            codesign --verify -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
+          fi
+          "$app/Contents/MacOS/tiker-node" -p 'process.version'
       - name: Hash and collect candidates
         shell: python
         run: |

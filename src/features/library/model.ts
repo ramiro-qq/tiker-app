@@ -1,4 +1,4 @@
-export type Kind = 'folder' | 'doc' | 'pdf' | 'image' | 'table' | 'attachment';
+export type Kind = 'folder' | 'doc' | 'pdf' | 'image' | 'table' | 'whiteboard' | 'mindmap' | 'attachment';
 export type LibraryNode = { sortOrder?: number; id: string; parentId: string | null; kind: Kind; title: string; content: string; tags: string[]; favorite: boolean; updatedAt: number; visitedAt: number; rows?: string[][]; sourceGrant?: string; sourceRevision?: string; markdown?: string; sourcePath?: string; sourceFingerprint?: string };
 export function descendants(nodes: LibraryNode[], id: string): Set<string> {
  const result = new Set([id]); let changed = true;
@@ -42,7 +42,7 @@ export function duplicateNode(nodes: LibraryNode[], id: string): LibraryNode {
  delete copy.sortOrder;
  delete copy.sourcePath;
  delete copy.sourceFingerprint;
- if(copy.kind==='table'){delete copy.sourceGrant;delete copy.sourceRevision;}
+ if(copy.kind==='table'||copy.kind==='whiteboard'||copy.kind==='mindmap'){delete copy.sourceGrant;delete copy.sourceRevision;}
  return copy;
 }
 

@@ -34,6 +34,11 @@ pub struct Attachment {
     name: String,
 }
 #[derive(Serialize)]
+pub struct ImportedFile {
+    name: String,
+    data: String,
+}
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Descriptor {
     session_id: String,
@@ -133,6 +138,33 @@ pub async fn pick_preview_file(app: tauri::AppHandle) -> Result<Option<Attachmen
             return Ok(None);
         };
         register(&app, path.into_path().map_err(|e| e.to_string())?).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn pick_import_file(app: tauri::AppHandle) -> Result<Option<ImportedFile>, String> {
+    use base64::Engine as _;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app
+            .dialog()
+            .file()
+            .set_title("导入文件")
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = path.into_path().map_err(|e| e.to_string())?;
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        let bytes = read_attachment_bytes(&path)?;
+        Ok(Some(ImportedFile {
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }))
     })
     .await
     .map_err(|e| e.to_string())?

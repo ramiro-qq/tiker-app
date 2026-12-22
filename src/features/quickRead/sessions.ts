@@ -1,6 +1,7 @@
 import { createArticleDocument, type ArticleDocument } from './document.ts';
+import type { QuickReadScope } from '../../services/quickRead.ts';
 
-export interface ArticleTurn { id: string; input: string; state: 'running' | 'ready' | 'error' | 'stopped'; phase: string; detail?: string; analysis?: string; document?: ArticleDocument }
+export interface ArticleTurn { id: string; input: string; state: 'running' | 'ready' | 'error' | 'stopped'; phase: string; scope?: QuickReadScope; detail?: string; analysis?: string; document?: ArticleDocument }
 export interface QuickReadSession { id: string; title: string; updatedAt: number; turns: ArticleTurn[]; selectedId?: string | null }
 export interface QuickReadStore { activeId: string | null; sessions: QuickReadSession[] }
 

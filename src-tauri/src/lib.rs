@@ -7,6 +7,7 @@ mod file_preview;
 mod learning;
 mod models;
 mod quick_read;
+mod tray;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -461,6 +462,9 @@ pub fn run() {
         .setup(|app| {
             file_preview::setup(app.handle()).map_err(std::io::Error::other)?;
             browser_clipper::setup(app.handle())?;
+            if let Err(error) = tray::setup(app.handle()) {
+                eprintln!("系统托盘初始化失败：{error}");
+            }
             clip_tasks::setup(app.handle()).map_err(std::io::Error::other)?;
             // Initialize persisted state before the webview can display a stale page.
             let state = app.state::<ConfigState>();
@@ -485,6 +489,7 @@ pub fn run() {
         .manage(learning::LearningState::default())
         .manage(quick_read::QuickReadState::default())
         .invoke_handler(tauri::generate_handler![
+            tray::finish_close,
             content_store::content_load,
             content_store::content_save,
             explore::explore_run,
@@ -501,6 +506,7 @@ pub fn run() {
             pick_workspace_directory,
             open_workspace_directory,
             file_preview::pick_preview_file,
+            file_preview::pick_import_file,
             file_preview::open_preview,
             file_preview::save_spreadsheet,
             file_preview::close_preview,

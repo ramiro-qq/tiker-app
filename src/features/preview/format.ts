@@ -11,5 +11,5 @@ export function detectFormat(name: string, mime = ''): PreviewFormat {
 }
 export function validateSize(format: PreviewFormat, size: number) {
   const limit = format === 'pdf' ? 200 : format === 'image' ? 40 : 10;
-  if (format !== 'unsupported' && size > limit * 1024 * 1024) throw new Error(`文件超过 ${limit} MiB 预览限制，请使用系统应用打开。`);
+  if (format !== 'unsupported' && size > limit * 1024 * 1024) throw new Error(`文件超过 ${limit} MiB 预览限制。`);
 }

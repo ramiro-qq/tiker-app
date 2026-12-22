@@ -17,10 +17,13 @@ function host(method, params, signal) {
   if (pending.size >= 16) throw Error("Host request queue limit");
   const id = "host-" + randomUUID();
   return new Promise((resolve, reject) => {
+    // 模型 HTTP 总时限为 300 秒，另留 30 秒供宿主处理和回传结果。
+    const isModel = method === "host.model";
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(Error("Host request timeout"));
-    }, 120000);
+      signal?.removeEventListener("abort", abort);
+      reject(Error(isModel ? "等待模型响应超时，请重试" : "读取外部资料超时，请重试"));
+    }, isModel ? 330_000 : 120_000);
     const abort = () => {
       clearTimeout(timer);
       pending.delete(id);
@@ -131,8 +134,9 @@ rl.on("line", (line) => {
     });
     return;
   }
-  if (!m.method && pending.has(m.id)) {
+  if (!m.method && typeof m.id === "string" && m.id.startsWith("host-")) {
     const p = pending.get(m.id);
+    if (!p) return; // 忽略超时或取消后才到达的回包。
     pending.delete(m.id);
     if (m.error) p.reject(Error(m.error.message ?? "Host error"));
     else p.resolve(m.result);

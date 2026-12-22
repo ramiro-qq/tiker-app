@@ -89,6 +89,14 @@ export default function Settings({ config, onConfigChange, fontSize, onFontSizeC
           <h1 className="st-page-title">设置</h1>
           <section className="st-panel st-general" data-section="general">
             <h2>通用</h2>
+            {isTauri() && <>
+              <strong>关闭主窗口时</strong>
+              <Options<NonNullable<AppConfig['app']['closeAction']>> label="关闭主窗口时" options={[
+                { value: 'ask', label: '每次询问' },
+                { value: 'tray', label: '最小化到托盘' },
+                { value: 'exit', label: '退出 Tiker' },
+              ]} selected={config.app.closeAction ?? 'ask'} onChange={closeAction => void onConfigChange(current => ({ ...current, app: { ...current.app, closeAction } }))}/>
+            </>}
             <div><strong>本地资料库</strong><p>{config.workspace.currentPath ?? '文稿/tiker'}</p></div>
             <div className="st-library-actions">
               <button className="st-button" onClick={() => void openWorkspace()}><FolderOpen size={16} aria-hidden="true"/>打开目录</button>

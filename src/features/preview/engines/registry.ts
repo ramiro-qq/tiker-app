@@ -11,6 +11,6 @@ export const registrations: PreviewRegistration[] = [
 ];
 export async function createEngine(file: PreviewFile) {
   const registration = registrations.find(item => item.formats.includes(file.format));
-  if (!registration) throw new PreviewError('unsupported', '此格式暂不支持内置预览，可使用系统应用打开或另存原文件。');
+  if (!registration) throw new PreviewError('unsupported', '此格式暂不支持内置预览。');
   return (await registration.load())();
 }
