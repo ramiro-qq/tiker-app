@@ -33,6 +33,18 @@
 
 ## 版本与升级
 
+### v0.1.3 新变化
+
+- **文档**：新增思维导图和白板编辑器，支持离线加载白板字体。
+- **系统托盘**：新增系统托盘，可在设置中选择关闭窗口时的行为。
+- **预览与速读**：优化预览错误提示，修复速读的网站范围校验和超时处理问题。
+
+### v0.1.2 新变化
+
+- **发布**：桌面安装包附件名统一为 `Tiker-<版本>-<平台>.<格式>`，浏览器扩展固定为 `Tiker-clipper.zip`。
+- **签名与公证**：流水线支持通过仓库 Secrets 自动启用 Apple 开发者签名与公证，未配置时不影响现有构建。
+- **macOS 首次打开**：Release 说明补充首次打开指引与 `xattr` 处理方式。
+
 ### v0.1.1 新变化
 
 - **探知与速读**：在输入区切换自定义模型；速读分开展示摘要和笔记正文。
@@ -43,7 +55,7 @@
 
 桌面源码 **0.1.3**，剪藏扩展 **1.0.5**。安装包以 [Releases 附件](https://github.com/ramiro-qq/tiker-app/releases) 为准，详见[更新记录](CHANGELOG.md)。附件文件名带版本号，例如 `Tiker-0.1.1-macos-arm64.dmg`、`Tiker-0.1.1-windows-x64.exe`；浏览器扩展固定为 `Tiker-clipper.zip`，校验清单为 `SHA256SUMS.txt`。
 
-- macOS：按芯片选择 Apple Silicon 或 Intel 版 DMG。应用尚未做 Apple 签名与公证，首次打开若提示"已损坏"，安装后执行 `xattr -dr com.apple.quarantine /Applications/Tiker.app` 即可正常启动。
+- macOS：按芯片选择 Apple Silicon 或 Intel 版 DMG。应用尚未做 Apple 签名与公证，首次打开如提示「未打开 Tiker」或无法验证开发者，先点「完成」（不要点「移到废纸篓」），再到「系统设置 → 隐私与安全性」拉到最下方点「仍要打开」；也可将 Tiker 拖入「应用程序」后执行 `xattr -dr com.apple.quarantine /Applications/Tiker.app`。
 - Windows x64：EXE 或 MSI；Linux x64：AppImage、DEB 或 RPM。
 
 ## 模型与隐私
