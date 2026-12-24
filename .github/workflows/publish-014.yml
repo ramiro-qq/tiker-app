@@ -9,9 +9,9 @@ permissions:
 jobs:
   publish:
     if: >-
-      github.event.workflow_run.id == 51586518236 &&
+      github.event.workflow_run.id == 51588554751 &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_sha == 'd35cd43429ccdda24aed045baaa2725b7094b157' &&
+      github.event.workflow_run.head_sha == '2e20aa9272c40e6a83b3622ec98905b1ac5a5e11' &&
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
