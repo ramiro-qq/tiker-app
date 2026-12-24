@@ -357,6 +357,7 @@ pub fn publish_collection(
                     if !path.exists() {
                         std::fs::create_dir_all(path.parent().unwrap()).map_err(err)?;
                         content_store::atomic_bytes(&path, &bytes)?;
+                        #[cfg(unix)]
                         std::fs::File::open(path.parent().unwrap())
                             .and_then(|f| f.sync_all())
                             .map_err(err)?;
