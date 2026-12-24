@@ -1,3 +1,4 @@
+use crate::{conversations as history, storage::err};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -58,8 +59,7 @@ pub fn atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
     result
 }
 pub fn read(dir: &Path) -> Result<ContentSnapshot, String> {
-    serde_json::from_slice(&fs::read(dir.join("content.json")).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    crate::conversations::read(dir)
 }
 fn entities(value: &Value) -> Result<BTreeMap<String, Value>, String> {
     let mut out = BTreeMap::new();
@@ -118,17 +118,23 @@ pub fn merge_entities(base: &Value, local: &Value, remote: &Value) -> Result<Val
             out.push(v);
         }
     }
-    let order: Vec<_> = local
+    let mut order = std::collections::HashMap::new();
+    for (i, item) in local
         .as_array()
         .unwrap()
         .iter()
-        .chain(remote.as_array().unwrap().iter())
-        .filter_map(|v| v["id"].as_str())
-        .collect();
-    out.sort_by_key(|v| {
-        order
-            .iter()
-            .position(|id| Some(*id) == v["id"].as_str())
+        .chain(remote.as_array().unwrap())
+        .enumerate()
+    {
+        if let Some(id) = item["id"].as_str() {
+            order.entry(id).or_insert(i);
+        }
+    }
+    out.sort_by_key(|item| {
+        item["id"]
+            .as_str()
+            .and_then(|id| order.get(id))
+            .copied()
             .unwrap_or(usize::MAX)
     });
     let value = Value::Array(out);
@@ -158,24 +164,38 @@ pub(crate) fn initialize(
     library: Option<Value>,
     learning: Option<Value>,
 ) -> Result<ContentSnapshot, String> {
-    if dir.join("content.json").exists() {
+    if crate::storage::library(dir)?
+        .query_row("SELECT EXISTS(SELECT 1 FROM library)", [], |r| {
+            r.get::<_, bool>(0)
+        })
+        .map_err(crate::storage::err)?
+    {
         return read(dir);
+    }
+    if dir.join("content.json").exists() {
+        let raw = fs::read(dir.join("content.json")).map_err(|e| e.to_string())?;
+        let snapshot: ContentSnapshot = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+        if snapshot.learning.get("conversationGeneration").is_some() {
+            return Err("旧版会话库需要先导出，请选择空资料库".into());
+        }
+        let backup = dir.join("content-before-conversations.json");
+        if !backup.exists() {
+            atomic_bytes(&backup, &raw)?;
+        }
+        crate::conversations::publish(dir, &snapshot)?;
+        return Ok(snapshot);
     }
     let library = library.unwrap_or(json!([]));
     validate_hierarchy(&library)?;
     let learning = learning.unwrap_or(json!({"sessions":[],"activeId":null}));
     entities(&learning["sessions"])?;
-    atomic(
-        &dir.join("legacy-backup.json"),
-        &json!({"library":library,"learning":learning}),
-    )?;
     let snapshot = ContentSnapshot {
         library_id: uuid::Uuid::new_v4().to_string(),
         revision: 0,
         library: library.as_array().unwrap().clone(),
         learning,
     };
-    atomic(&dir.join("content.json"), &snapshot)?;
+    crate::conversations::publish(&dir, &snapshot)?;
     Ok(snapshot)
 }
 pub(crate) fn source_fingerprint(bytes: &[u8]) -> String {
@@ -223,7 +243,7 @@ pub(crate) fn check_source(dir: &Path, node: &Value) -> Result<(), String> {
     }
     Ok(())
 }
-fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let mut file = fs::OpenOptions::new()
@@ -279,7 +299,13 @@ pub(crate) fn recover_content(dir: &Path) -> Result<(), String> {
         serde_json::from_slice(&fs::read(&file).map_err(|e| e.to_string())?)
             .map_err(|_| "内容恢复日志损坏")?;
     apply_sources(dir, &transaction.sources)?;
-    atomic(&dir.join("content.json"), &transaction.snapshot)?;
+    if transaction.snapshot.learning["patch"] == true {
+        history::publish_collection(dir, &transaction.snapshot, Some("patch"))?;
+    } else if transaction.snapshot.learning.is_null() {
+        history::publish_collection(dir, &transaction.snapshot, Some("library"))?;
+    } else {
+        history::publish(dir, &transaction.snapshot)?;
+    }
     fs::remove_file(file).map_err(|e| e.to_string())
 }
 pub(crate) fn materialize_source(
@@ -316,57 +342,203 @@ pub(crate) fn materialize_source(
     Ok(None)
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Overview {
+    Plain(ContentSnapshot),
+    Compressed { gzip: String },
+}
+pub fn encode_overview(snapshot: ContentSnapshot, gzip: bool) -> Result<Overview, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::Write;
+    if !gzip || snapshot.library.len() < 256 {
+        return Ok(Overview::Plain(snapshot));
+    }
+    let bytes = serde_json::to_vec(&snapshot).map_err(err)?;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(&bytes).map_err(err)?;
+    Ok(Overview::Compressed {
+        gzip: STANDARD.encode(encoder.finish().map_err(err)?),
+    })
+}
+
 #[tauri::command]
-pub fn content_load(
-    app: tauri::AppHandle,
-    legacy_library: Option<Value>,
-    legacy_learning: Option<Value>,
-) -> Result<ContentSnapshot, String> {
+pub async fn content_load(app: tauri::AppHandle, gzip: Option<bool>) -> Result<Overview, String> {
+    tauri::async_runtime::spawn_blocking(move || load_overview(&app, gzip.unwrap_or(false)))
+        .await
+        .map_err(err)?
+}
+fn load_overview(app: &tauri::AppHandle, gzip: bool) -> Result<Overview, String> {
     let _guard = LOCK.lock().map_err(|_| "内容锁不可用")?;
     let dir = directory(&app)?;
     recover_content(&dir)?;
-    let marker = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("content-migration.json");
-    let supplied_legacy = legacy_library.is_some() || legacy_learning.is_some();
-    let migrated = marker.exists();
-    let snapshot = initialize(
-        &dir,
-        if migrated { None } else { legacy_library },
-        if migrated { None } else { legacy_learning },
-    )?;
-    if !migrated && supplied_legacy {
-        atomic(&marker, &json!({"libraryId":snapshot.library_id}))?;
+
+    let db = crate::storage::library(&dir)?;
+    if !db
+        .query_row("SELECT EXISTS(SELECT 1 FROM library)", [], |r| {
+            r.get::<_, bool>(0)
+        })
+        .map_err(err)?
+    {
+        initialize(&dir, None, None)?;
     }
-    Ok(snapshot)
+    let snapshot = history::summary(&db)?;
+    drop(_guard);
+    crate::indexer::schedule(app, &dir);
+    encode_overview(snapshot, gzip)
 }
 #[tauri::command]
 pub fn content_save(
     app: tauri::AppHandle,
     collection: String,
     expected_library_id: String,
+    order: Vec<String>,
     base: Value,
     next: Value,
-) -> Result<ContentSnapshot, String> {
+) -> Result<Value, String> {
     let _guard = LOCK.lock().map_err(|_| "内容锁不可用")?;
     let dir = directory(&app)?;
-    recover_content(&dir)?;
-    let mut snapshot = read(&dir)?;
-    if snapshot.library_id != expected_library_id {
-        return Err("资料库已切换，请重新加载后保存".into());
+    let reply = save_patch(
+        &dir,
+        collection.clone(),
+        expected_library_id,
+        order,
+        base,
+        next,
+    )?;
+    let _ = app.emit("content:changed", &reply["revision"]);
+    if collection == "library" {
+        crate::indexer::schedule(&app, &dir);
     }
+    Ok(reply)
+}
+pub(crate) fn save_patch(
+    dir: &Path,
+    collection: String,
+    expected_library_id: String,
+    order: Vec<String>,
+    mut base: Value,
+    mut next: Value,
+) -> Result<Value, String> {
+    recover_content(&dir)?;
+    let db = crate::storage::library(&dir)?;
+    let (library_id, revision) = db
+        .query_row("SELECT id,revision FROM library", [], |r| {
+            Ok((r.get::<_, String>(0)?, r.get(1)?))
+        })
+        .map_err(err)?;
+    if library_id != expected_library_id {
+        return Err("资料库已切换".into());
+    }
+    let mut snapshot = ContentSnapshot {
+        library_id,
+        revision,
+        library: vec![],
+        learning: Value::Null,
+    };
+    let mut changed = std::collections::HashSet::new();
     let mut sources = vec![];
-    let previous_library = snapshot.library.clone();
+
+    let positions: std::collections::HashMap<_, _> = order
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
+    let reorder = |rows: &mut Vec<Value>| {
+        rows.sort_by_key(|row| {
+            row["id"]
+                .as_str()
+                .and_then(|id| positions.get(id))
+                .copied()
+                .unwrap_or(usize::MAX)
+        })
+    };
     match collection.as_str() {
         "library" => {
-            snapshot.library = merge_entities(&base, &next, &json!(snapshot.library))?
-                .as_array()
-                .unwrap()
-                .clone();
+            let mut base_rows = entities(&base)?;
+            let mut next_rows = entities(&next)?;
+            let patch = order.is_empty()
+                && !base_rows.is_empty()
+                && base_rows.len() == next_rows.len()
+                && base_rows.iter().all(|(id, b)| {
+                    next_rows
+                        .get(id)
+                        .is_some_and(|n| n["parentId"] == b["parentId"] && n["kind"] == b["kind"])
+                });
+            let mut previous_library = if patch {
+                snapshot.learning = json!({"patch":true});
+                base_rows
+                    .keys()
+                    .map(|id| Ok(json!({"id":id})))
+                    .collect::<Result<Vec<_>, String>>()?
+            } else {
+                history::tree(&db)?
+            };
+            changed.extend(next_rows.keys().cloned());
+            for node in &mut previous_library {
+                let id = node["id"].as_str().ok_or("文档 ID 无效")?.to_owned();
+                if !base_rows.contains_key(&id) && !next_rows.contains_key(&id) {
+                    continue;
+                }
+                if patch && base_rows[&id]["deferred"] == true && next_rows[&id]["deferred"] == true
+                {
+                    let raw: String = db
+                        .query_row(
+                            "SELECT json_remove(data,'$.markdown','$.rows') FROM nodes WHERE id=?",
+                            [&id],
+                            |row| row.get(0),
+                        )
+                        .map_err(err)?;
+                    *node = serde_json::from_str(&raw).map_err(err)?;
+                    node["content"] = json!("");
+                    node["deferred"] = json!(true);
+                    continue;
+                }
+                let full = history::node(&db, &dir, &id)?.ok_or("文档不存在")?;
+                for row in [base_rows.get_mut(&id), next_rows.get_mut(&id)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if row["deferred"] == true {
+                        let meta = row.as_object_mut().ok_or("节点无效")?;
+                        meta.remove("deferred");
+                        for key in ["content", "rows", "markdown"] {
+                            if let Some(value) = full.get(key) {
+                                meta.insert(key.to_string(), value.clone());
+                            }
+                        }
+                    }
+                }
+                *node = full;
+            }
+            if !patch && next_rows.values().any(|row| row["deferred"] == true) {
+                return Err("请加载原文后再恢复文档".into());
+            }
+            if patch {
+                for remote in &previous_library {
+                    let id = remote["id"].as_str().ok_or("无效文档")?;
+                    snapshot
+                        .library
+                        .push(merge(&base_rows[id], &next_rows[id], remote)?);
+                }
+            } else {
+                base = Value::Array(base_rows.into_values().collect());
+                next = Value::Array(next_rows.into_values().collect());
+                snapshot.library = merge_entities(&base, &next, &json!(previous_library))?
+                    .as_array()
+                    .unwrap()
+                    .clone();
+                reorder(&mut snapshot.library);
+            }
+            let previous: std::collections::HashMap<_, _> = previous_library
+                .iter()
+                .filter_map(|v| Some((v["id"].as_str()?, v)))
+                .collect();
             for node in &mut snapshot.library {
-                let old = previous_library.iter().find(|v| v["id"] == node["id"]);
+                if node["deferred"] == true {
+                    continue;
+                }
+                let old = node["id"].as_str().and_then(|id| previous.get(id)).copied();
                 if let Some(write) = materialize_source(&dir, node, old)? {
                     sources.push(write);
                 }
@@ -382,23 +554,49 @@ pub fn content_save(
             }
         }
         "learning" => {
-            let sessions = merge_entities(
-                &base["sessions"],
-                &next["sessions"],
-                &snapshot.learning["sessions"],
-            )?;
-            let active = merge(
-                &base["activeId"],
-                &next["activeId"],
-                &snapshot.learning["activeId"],
-            )?;
-            snapshot.learning = json!({"sessions":sessions,"activeId":active});
+            let old = entities(&base["sessions"])?;
+            let mut incoming = entities(&next["sessions"])?;
+            let mut sessions = vec![];
+            for (id, mut row) in std::mem::take(&mut incoming) {
+                let baseline = old.get(&id).unwrap_or(&Value::Null);
+                let start = baseline["startSeq"].as_u64().unwrap_or(0) as usize;
+                let mut remote = history::session(&db, &id, start)?.unwrap_or(Value::Null);
+                if row["deferred"] == true {
+                    if remote.is_null() {
+                        return Err("会话已不存在".into());
+                    }
+                    if let Some(value) = row.get("deletedAt") {
+                        remote["deletedAt"] = value.clone()
+                    } else {
+                        remote.as_object_mut().unwrap().remove("deletedAt");
+                    }
+                    row = remote;
+                } else {
+                    if !remote.is_null() && baseline.get("startSeq").is_some() {
+                        remote["startSeq"] = json!(start);
+                    }
+                    if row["startSeq"].as_u64().unwrap_or(0) != start as u64 {
+                        return Err("会话分页已更新，请重新打开".into());
+                    }
+                    row = merge(baseline, &row, &remote)?;
+                }
+                sessions.push(row);
+            }
+            snapshot.learning = json!({"sessions":sessions,"activeId":next["activeId"]});
         }
         _ => return Err("未知内容集合".into()),
     }
     snapshot.revision += 1;
     if sources.is_empty() {
-        atomic(&dir.join("content.json"), &snapshot)?;
+        history::publish_collection(
+            &dir,
+            &snapshot,
+            Some(if snapshot.learning["patch"] == true {
+                "patch"
+            } else {
+                &collection
+            }),
+        )?;
     } else {
         atomic(
             &dir.join("content-transaction.json"),
@@ -409,8 +607,10 @@ pub fn content_save(
         )?;
         recover_content(&dir)?;
     }
-    let _ = app.emit("content:changed", ());
-    Ok(snapshot)
+    snapshot
+        .library
+        .retain(|n| n["id"].as_str().is_some_and(|id| changed.contains(id)));
+    Ok(json!({"revision":snapshot.revision,"nodes":snapshot.library}))
 }
 #[cfg(test)]
 mod tests {

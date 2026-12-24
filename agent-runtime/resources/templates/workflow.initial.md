@@ -22,7 +22,7 @@ budgets:
   searches_per_round: 6
   chapter_rewrites: 2
   model_calls: 60
-  active_minutes: 20
+  active_minutes: 60
   tool_concurrency: 4
 policies:
   source_mode: evidence_required

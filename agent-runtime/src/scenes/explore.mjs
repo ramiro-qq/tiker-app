@@ -1,12 +1,27 @@
-import { mkdir, writeFile, rename, appendFile } from "node:fs/promises";
+import {recordActivity,spaceForCache} from "../storage/policy.mjs";
+import { studyDocument } from "./study-document.mjs";
+import {
+  requestModel,
+  inPairs,
+  evidenceJobs,
+  capacityError,
+  splitEvidence,
+} from "./explore-requests.mjs";
+import {
+  profileSchema,
+  sourcePolicy,
+  teachingPlan,
+  guidance,
+} from "./learning-policy.mjs";
+import { mkdir, writeFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { Annotation, StateGraph, START, END } from "@langchain/langgraph";
+
 import { z } from "zod";
 import { createStore } from "../config/store.mjs";
-import { TikerChatModel } from "../models/tiker.mjs";
-import { pruneRuns } from "./retention.mjs";
-import { SQLiteSaver } from "./checkpoint.mjs";
+import { capability, SceneRunner } from "../sdk/runner.mjs";
+import { pruneRuns } from "../storage/retention.mjs";
+import { SQLiteSaver } from "../storage/store.mjs";
 import { createTools } from "../tools/registry.mjs";
 const hash = (x) =>
   createHash("sha256")
@@ -109,6 +124,7 @@ const schemas = {
   ),
   research: contract(
     {
+      teachingPlan: teachingPlan.optional(),
       actions: z
         .array(
           z.object({
@@ -221,6 +237,11 @@ function deterministic(draft, claims, chunks, sources) {
         `段落 ${paragraphIndex + 1} 未完整映射（第 ${draft.markdown.slice(0, draft.markdown.indexOf(p)).split("\n").length} 行起）：${JSON.stringify(p.slice(0, 240))}。claimMap.paragraph 必须包含该段完整原文，题干、答案、来源行也不能省略；请提供对应 claimId/chunkIds。`,
       );
   }
+  return [...problems, ...validateMarkdown(draft, sources)];
+}
+
+function validateMarkdown(draft, sources) {
+  const problems = [];
   const urls = [...draft.markdown.matchAll(/\]\((https?:\/\/[^\s)]+)\)/g)].map(
     (m) => m[1],
   );
@@ -242,6 +263,9 @@ export async function runExplore(
   if (!input.sessionId || !input.modelId || !input.text?.trim())
     throw Error("sessionId, modelId and text required");
   signal?.throwIfAborted();
+  const profile = profileSchema.parse(input.learningProfile ?? {});
+  if (!profile.prompt) delete profile.prompt;
+  const policy = sourcePolicy(profile);
   const store = providedStore ?? createStore(input);
   let workflow = await store.loadWorkflow();
   let def = workflow.compiled;
@@ -262,17 +286,25 @@ export async function runExplore(
     workflow = previous.workflowSnapshot;
     def = workflow.compiled;
   }
+  const documentRequest =
+    input.output === "study_document" && workflow.text === workflow.initial;
   const continuing = previous && previous.status !== "ready";
   const runId = continuing ? previous.runId : randomUUID();
+  saver.db.prepare("INSERT OR REPLACE INTO active_runs VALUES(?,?)").run(runId,Date.now()+24*3600000);
   const dir = join(root, "runs", runId);
   await mkdir(join(dir, "sources"), { recursive: true });
   await mkdir(join(dir, "drafts"), { recursive: true });
   const controller = new AbortController();
   const onAbort = () => controller.abort(signal.reason);
+  if (signal?.aborted) onAbort();
   signal?.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(
-    () => controller.abort(new Error("Active time budget exhausted")),
-    Math.min(def.budgets.active_minutes ?? 20, 20) * 60000,
+    () => controller.abort(new Error("探知已达到工作流时间上限，可继续执行")),
+    (workflow.initial &&
+    workflow.text === workflow.initial &&
+    def.budgets.active_minutes === 20
+      ? 60
+      : Math.min(def.budgets.active_minutes ?? 60, 60)) * 60000,
   );
   const activeSignal = controller.signal;
   let state = continuing
@@ -300,7 +332,9 @@ export async function runExplore(
     status: "running",
     questions: [],
     answers: [
-      ...state.answers,
+      ...(input.turnId && previous?.turnId === input.turnId
+        ? state.answers.slice(0, -1)
+        : state.answers),
       { text: input.text, messages: input.messages ?? [] },
     ],
     sourceUrls: [
@@ -308,7 +342,12 @@ export async function runExplore(
         ...(state.sourceUrls ?? []),
         ...(input.sourceUrls ?? []),
         ...Array.from(
-          [input.text, ...(input.messages ?? []).map((m) => m.text)]
+          [
+            input.text,
+            ...(input.messages ?? [])
+              .filter((m) => m.role === "user")
+              .map((m) => m.text),
+          ]
             .join(" ")
             .matchAll(/https?:\/\/[^\s<>）)\]，。]+/g),
           (m) => m[0],
@@ -336,27 +375,128 @@ export async function runExplore(
     state.searches = 0;
     state.rounds = 0;
     state.rewrites = 0;
+    state.stagnant = 0;
   }
-  const start = continuing ? previous.cursor : def.entry;
+  const changed =
+    continuing &&
+    (hash(state.learningProfile ?? {}) !== hash(profile) ||
+      (previous.cursor !== "evidence" &&
+        state.activeModelId &&
+        state.activeModelId !== input.modelId));
+  if (changed) {
+    state.structuredOnly = false;
+    state.sources = state.sources.filter(
+      (s) => policy.allows(s.url) && policy.allows(s.requestedUrl),
+    );
+    state.chunks = state.chunks.filter((c) =>
+      state.sources.some((s) => s.sourceId === c.sourceId),
+    );
+    Object.assign(state, {
+      gates: {},
+      pendingReplan: false,
+      claims: [],
+      sections: [],
+      drafts: [],
+      skillIds: [],
+      teachingPlan: undefined,
+      actions: [],
+      questions: [],
+      reply: undefined,
+    });
+  }
+  state.learningProfile = profile;
+  if (!continuing) state.planVersion = 0;
+  const followup =
+    !continuing &&
+    previous?.status === "ready" &&
+    /^(换个例子|出题考我|这部分没看懂)[。？！!?]*$/.test(input.text.trim());
+  if (followup && previous.state?.sources?.length) {
+    const allowed = previous.state.sources.filter(
+      (src) =>
+        policy.allows(src.url) &&
+        policy.allows(src.requestedUrl) &&
+        (!state.sourceUrls.length ||
+          src.requestedUrls.some((url) => state.sourceUrls.includes(url))),
+    );
+    const ids = new Set(allowed.map((src) => src.sourceId));
+    const reusable = previous.state.chunks.filter((chunk) =>
+      ids.has(chunk.sourceId),
+    );
+    if (
+      reusable.length &&
+      state.sourceUrls.every((url) =>
+        allowed.some((s) => s.requestedUrls.includes(url)),
+      )
+    ) {
+      state.sources = allowed;
+      state.chunks = reusable;
+      state.reuse = true;
+      state.previousGoal = previous.state.goal;
+    }
+  }
+  const start =
+    continuing && !changed ? (previous.cursor ?? def.entry) : def.entry;
 
-  const model = new TikerChatModel({
+  let writingBatch;
+  const model = new SceneRunner({
     modelId: input.modelId,
-    host,
+    host: (method, params, signal) =>
+      requestModel(
+        () =>
+          host(
+            method,
+            writingBatch ? { ...params, writingBatch } : params,
+            signal,
+          ),
+        signal,
+        async (seconds, attempt, message) => {
+          await emit(
+            "model_retry",
+            "warning",
+            message + " · " + seconds + " 秒后第 " + attempt + " 次重试",
+          );
+          consumeCall();
+        },
+        undefined,
+        Boolean(writingBatch),
+      ),
     signal: activeSignal,
     account: (tokens) => {
       state.tokens = (state.tokens ?? 0) + tokens;
       if (state.tokens > 250000) throw Error("Token budget exhausted");
     },
-    consume: () => {
-      if (++state.calls > Math.min(def.budgets.model_calls ?? 60, 60))
-        throw Error("Model call budget exhausted");
-    },
+    consume: consumeCall,
+    onRecovery: (detail) => emit("model_retry", "running", detail),
   });
+  function consumeCall() {
+    if (++state.calls > Math.min(def.budgets.model_calls ?? 60, 60))
+      throw Error("Model call budget exhausted");
+  }
+  // Checkpoints persist skill IDs, never live tool instances or abort signals.
   let tools;
-  const emit = async (label, s = "running", detail = "") => {
+  const currentTools = () =>
+    (tools ??= createTools({
+      host,
+      store,
+      skillIds: state.skillIds,
+      signal: activeSignal,
+      getState: () => state,
+      checkMaterial: (draft) =>
+        deterministic(draft, state.claims, state.chunks, state.sources),
+    }));
+
+  const emit = async (label, s = "running", detail = "", id = randomUUID()) => {
     activeSignal.throwIfAborted();
     const labels = {
-      execution_mode: "兼容执行模式",
+      model_retry: "模型重试",
+      reuse: "复用学习资料",
+      execution_mode: "工具调用方式",
+      plan: "学习计划",
+      revision: "调整学习计划",
+      objective: "学习目标",
+      chapters: "学习路线",
+      get_evidence: "查阅原始证据",
+      read_skill_resource: "读取学习方法",
       load_context: "读取学习配置",
       goal: "确认学习目标",
       tag: "匹配知识类型",
@@ -387,18 +527,25 @@ export async function runExplore(
       await_skill: "等待 Skill 配置",
     };
     const event = {
-      id: label,
+      id,
       label: labels[label] ?? "执行学习步骤",
       state: s === "failed" ? "warning" : s,
       detail,
     };
-    progress(event);
-    await appendFile(
-      join(dir, "events.jsonl"),
-      JSON.stringify({ ...event, time: new Date().toISOString() }) + "\n",
-    );
+    if (!documentRequest) progress(event);
+    if(saver.cacheEnabled)await recordActivity(dir,event);
   };
   const ask = async (stage, context) => {
+    context = {
+      ...context,
+      learningProfile: profile,
+      teachingPlan: state.teachingPlan,
+      learningGuidance: guidance[stage],
+      specifiedSources: state.sourceUrls,
+      previousGoal: state.previousGoal,
+      currentRequest: input.text,
+    };
+
     if (["research", "outline"].includes(stage))
       context = { ...context, chunks: [] };
     if (["write", "review"].includes(stage) && context.draft) {
@@ -411,10 +558,10 @@ export async function runExplore(
         chunks: context.chunks.filter((c) => ids.has(c.chunkId)),
       };
     }
-    if (
-      stage === "evidence" &&
-      Buffer.byteLength(JSON.stringify(context)) > 150000
-    ) {
+    if (stage === "evidence") {
+      const single =
+        context.questions.length <= 4 &&
+        Buffer.byteLength(JSON.stringify(context)) <= 150000;
       const pages = [];
       let page = [],
         bytes = 0;
@@ -429,27 +576,70 @@ export async function runExplore(
         bytes += size;
       }
       if (page.length) pages.push(page);
-      const results = [];
-      for (let i = 0; i < pages.length; i++) {
-        await emit(
-          "evidence",
-          "running",
-          `分页读取原文证据 ${i + 1}/${pages.length}`,
-        );
-        results.push(
-          await model.json(
-            stage,
-            {
-              ...context,
-              chunks: pages[i],
-              claims: [],
-              evidencePage: i + 1,
-              totalEvidencePages: pages.length,
-            },
-            schemas[stage],
-          ),
-        );
-      }
+      const groups = [];
+      for (let i = 0; i < Math.max(context.questions.length, 1); i += 4)
+        groups.push(context.questions.slice(i, i + 4));
+      const jobs = single
+        ? [context]
+        : evidenceJobs(pages, groups).map((part) => ({
+            ...context,
+            ...part,
+            claims: [],
+            totalEvidencePages: pages.length,
+          }));
+      const check = async (job, detail, depth = 0) => {
+        activeSignal.throwIfAborted();
+        const key =
+          runId + ":evidence:" + hash({ workflow: workflow.hash, job });
+        const id = randomUUID();
+        const cached = saver.read("tool_cache", key);
+        if (cached) {
+          await emit("evidence", "done", "复用已核对结果 · " + detail, id);
+          return [cached];
+        }
+        await emit("evidence", "running", detail, id);
+        try {
+          const result = await model.json(stage, job, schemas[stage]);
+          activeSignal.throwIfAborted();
+          const ids = new Set(job.chunks.map((c) => c.chunkId));
+          if (
+            result.claims.every((c) => c.chunkIds.every((cid) => ids.has(cid)))
+          )
+            saver.save("tool_cache",key,result,"evidence");
+          await emit("evidence", "done", detail, id);
+          return [result];
+        } catch (error) {
+          activeSignal.throwIfAborted();
+          if (capacityError(error) && depth < 3) {
+            const parts = splitEvidence(job);
+            if (parts.length) {
+              await emit(
+                "evidence",
+                "running",
+                detail + " · 缩小分组继续核对",
+                id,
+              );
+              const completed = [];
+              for (const [i, part] of parts.entries())
+                completed.push(
+                  ...(await check(part, detail + "." + (i + 1), depth + 1)),
+                );
+              await emit("evidence", "done", detail, id);
+              return completed;
+            }
+          }
+          await emit("evidence", "warning", detail, id);
+          throw error;
+        }
+      };
+      const results = (
+        await inPairs(
+          jobs,
+          (job, i) => check(job, "证据分组 " + (i + 1) + "/" + jobs.length),
+          capacityError,
+        )
+      ).flat();
+      if (single && results.length === 1) return results[0];
       const claims = [],
         gaps = [];
       for (const result of results) {
@@ -469,7 +659,14 @@ export async function runExplore(
           else
             claims.push({
               ...claim,
-              claimId: "claim-" + hash(claim.text).slice(0, 16),
+              claimId:
+                "claim-" +
+                hash([
+                  claim.text,
+                  claim.status,
+                  claim.kind,
+                  claim.version,
+                ]).slice(0, 16),
             });
         }
       }
@@ -519,6 +716,54 @@ export async function runExplore(
         passed: results.every((r) => r.passed),
         findings: results.flatMap((r) => r.findings),
       };
+    }
+    if (
+      stage === "research" &&
+      !state.reuse &&
+      !state.sourceUrls.length &&
+      !state.structuredOnly
+    ) {
+      let used = false;
+      const discover = capability(
+        async ({ query }) => {
+          used = true;
+          const [request] = policy.actions(
+            [{ tool: "search_web", input: { query } }],
+            state.goal,
+            state.rounds + 1,
+          );
+          const hits = await callTool("search_web", request.input);
+          return (Array.isArray(hits) ? hits : (hits.results ?? []))
+            .filter((item) => policy.allows(item.url))
+            .slice(0, 5)
+            .map(({ title, url }) => ({ title, url }));
+        },
+        {
+          name: "discover_sources",
+          description:
+            "可先检索候选网址，再返回调研计划，使用 fetch_page 读取所选原文。检索摘要不是证据。",
+          schema: z.object({ query: z.string().min(1).max(400) }),
+        },
+      );
+      try {
+        return await model.json(stage, context, schemas[stage], [
+          discover.definition,
+        ]);
+      } catch (error) {
+        if (
+          used ||
+          (!capacityError(error) && !/HTTP (400|422)\b/.test(error.message))
+        )
+          throw error;
+        state.structuredOnly = true;
+        await emit(
+          "execution_mode",
+          "warning",
+          capacityError(error)
+            ? "缩小请求后继续调研"
+            : "此端点未接受原生工具，改用结构化调研计划。",
+        );
+      }
     }
     return model.json(stage, context, schemas[stage]);
   };
@@ -591,14 +836,32 @@ export async function runExplore(
         name,
         args,
       });
-    let result = saver.read("tool_cache", key);
-    if (result === undefined) {
-      await emit(name, "running", JSON.stringify(args));
-      result = await tools.get(name).invoke(args, { signal: activeSignal });
-      activeSignal.throwIfAborted();
-      saver.save("tool_cache", key, result);
+    const id = randomUUID();
+    const detail = args.url
+      ? new URL(args.url).hostname
+      : String(args.skillId ?? args.query ?? "").slice(0, 300);
+    await emit(name, "running", detail, id);
+    try {
+      let result = saver.read("tool_cache", key);
+      const cached = result !== undefined;
+      if (result === undefined) {
+        result = await currentTools()
+          .get(name)
+          .invoke(args, { signal: activeSignal });
+        activeSignal.throwIfAborted();
+        saver.save("tool_cache",key,result,name==="search_web"?"search":["fetch_page","read_github"].includes(name)?"page":"tool");
+      }
+      await emit(
+        name,
+        "done",
+        cached ? "复用已有资料 · " + detail : detail,
+        id,
+      );
+      return result;
+    } catch (error) {
+      await emit(name, "warning", detail, id);
+      throw error;
     }
-    return result;
   };
   const visited = new Set();
   const fetchSource = async (url, originUrl = url, depth = 0) => {
@@ -608,6 +871,10 @@ export async function runExplore(
       state.fetches >= Math.min(def.budgets.fetch_pages ?? 36, 36)
     )
       return;
+    if (!policy.allows(url)) {
+      await emit("source_unavailable", "warning", "已跳过不在允许范围内的资料");
+      return;
+    }
     visited.add(url);
     const existing = state.sources.find((s) => s.requestedUrl === url);
     if (existing) {
@@ -618,15 +885,16 @@ export async function runExplore(
     try {
       const page = await callTool(
         new URL(url).hostname === "github.com" ? "read_github" : "fetch_page",
-        { url, query: state.goal },
+        { url, query: state.goal, scoped: policy.restricted },
       );
+      if (!policy.allows(page.url ?? url)) throw Error("跳转来源超出学习范围");
       const body = page.body ?? page.excerpt ?? "";
       const readable =
         body.trim().length >= 100 &&
         !page.truncated &&
         !(
           page.notice &&
-          /paywall|login|preview only|登录|付费/i.test(page.notice)
+          /paywall|login|preview only|仅摘要|登录|付费/i.test(page.notice)
         );
       if (readable) {
         if (Buffer.byteLength(body) > 524288)
@@ -667,10 +935,18 @@ export async function runExplore(
             });
           }
         }
-      } else state.gaps = [...(state.gaps ?? []), `正文不可读: ${url}`];
+      } else if (page.notice?.includes("仅摘要")) throw Error(page.notice);
+      else state.gaps = [...(state.gaps ?? []), `正文不可读: ${url}`];
       // Follow public document links for navigation-only entries; do not replace a specified root with unrelated search results.
-      if (depth < 3 && (!readable || state.sourceUrls.includes(originUrl))) {
-        for (const link of (page.links ?? []).slice(0, 8)) {
+      if (
+        depth < (documentRequest ? 1 : 3) &&
+        (!readable ||
+          (!documentRequest && state.sourceUrls.includes(originUrl)))
+      ) {
+        for (const link of (page.links ?? []).slice(
+          0,
+          documentRequest ? 2 : 8,
+        )) {
           const raw = typeof link === "string" ? link : link.url;
           if (!raw) continue;
           try {
@@ -695,13 +971,41 @@ export async function runExplore(
     }
   };
 
+  const replan = async () => {
+    state.pendingReplan = true;
+    await planResearch();
+    delete state.pendingReplan;
+  };
+  const planResearch = async () => {
+    // Replanning needs the unresolved gaps, not a duplicate copy of every
+    // claim. Keep the complete ledger in state for evidence and review.
+    const research = context();
+    if (research.gaps?.length) research.claims = [];
+    const r = await ask("research", research);
+    state.actions = r.actions;
+    state.researchQuestions = r.questions;
+    const plan = r.teachingPlan;
+    state.teachingPlan = plan ?? state.teachingPlan;
+    const revision = state.planVersion ?? 0;
+    state.planVersion = revision + 1;
+    const summary = plan
+      ? [
+          plan.revision,
+          ...plan.objectives.map((o) => o.skill + " · " + o.check),
+          "重点：" + plan.focus,
+          "难点：" + plan.difficulty,
+          "示例：" + plan.example,
+          "资料：" + plan.sourceReason,
+        ]
+      : r.questions;
+    await emit(
+      revision ? "revision" : "plan",
+      "done",
+      summary.filter(Boolean).join("\n"),
+    );
+  };
   const handlers = {
     load_context: async () => {
-      await emit(
-        "execution_mode",
-        "running",
-        "结构化行动兼容模式：真实工具由工作流调度；模型输出为完整响应，草稿尚未核验。",
-      );
       state.taxonomy = await store.getTaxonomy();
       await memory();
       return "loaded";
@@ -714,6 +1018,7 @@ export async function runExplore(
         instructions: state.nodeInstructions,
       });
       state.goal = result.goal;
+      if (result.learning) await emit("objective", "done", state.goal);
       state.questions = result.questions;
       state.gates.goal = result.learning && !!result.goal.trim();
       return state.gates.goal ? "learning" : "needs_goal";
@@ -765,15 +1070,7 @@ export async function runExplore(
           throw Error("Workflow disables all domain Skills");
         state.skillIds = selected.map((s) => s.id);
         state.skillVersions = selected;
-        tools = createTools({
-          host,
-          store,
-          skillIds: state.skillIds,
-          signal: activeSignal,
-          getState: () => state,
-          checkMaterial: (draft) =>
-            deterministic(draft, state.claims, state.chunks, state.sources),
-        });
+        tools = undefined;
         state.loadedSkills = [];
         for (const skillId of state.skillIds)
           state.loadedSkills.push(await callTool("load_skill", { skillId }));
@@ -794,19 +1091,7 @@ export async function runExplore(
       return "paused";
     },
     plan_research: async () => {
-      if (!tools)
-        tools = createTools({
-          host,
-          store,
-          skillIds: state.skillIds,
-          signal: activeSignal,
-          getState: () => state,
-          checkMaterial: (draft) =>
-            deterministic(draft, state.claims, state.chunks, state.sources),
-        });
-      const r = await ask("research", context());
-      state.actions = r.actions;
-      state.researchQuestions = r.questions;
+      await planResearch();
       return "planned";
     },
     execute_research: async () => {
@@ -814,23 +1099,28 @@ export async function runExplore(
         state.gaps = ["研究预算已耗尽，请提供原始正文"];
         return "researched";
       }
+      if (state.reuse) {
+        for (const source of state.sources)
+          await atomic(join(dir, "sources", source.sourceId + ".json"), source);
+        await emit(
+          "reuse",
+          "done",
+          "沿用本会话 " + state.sources.length + " 个来源，重新核对证据",
+        );
+        state.reuse = false;
+        return "researched";
+      }
       state.previousGaps = state.gaps ?? [];
       state.gaps = [];
-      if (!tools)
-        tools = createTools({
-          host,
-          store,
-          skillIds: state.skillIds,
-          signal: activeSignal,
-          getState: () => state,
-          checkMaterial: (draft) =>
-            deterministic(draft, state.claims, state.chunks, state.sources),
-        });
       if (state.sourceUrls.length) {
-        for (const url of state.sourceUrls) await fetchSource(url);
+        await inPairs(state.sourceUrls, (url) => fetchSource(url));
       } else {
         const actions = [];
-        if (state.skillIds.includes("general-learning"))
+        if (
+          state.skillIds.includes("general-learning") &&
+          !Object.values(profile).some(Boolean) &&
+          !state.teachingPlan
+        )
           for (const [channel, domains] of [
             ["official", undefined],
             ["juejin", ["juejin.cn"]],
@@ -847,7 +1137,9 @@ export async function runExplore(
                 limit: 3,
               },
             });
-        actions.push(...(state.actions ?? []));
+        actions.push(
+          ...policy.actions(state.actions ?? [], state.goal, state.rounds),
+        );
         if (!actions.length)
           actions.push({
             tool: "search_web",
@@ -880,14 +1172,15 @@ export async function runExplore(
                     searchResponse.reason ?? "当前检索渠道通过可用引擎降级查询",
                   );
               }
-              for (const item of found.slice(0, 3)) {
-                if (
-                  state.sources.length >=
-                  Math.min(def.budgets.readable_sources ?? 20, 20)
-                )
-                  break;
-                await fetchSource(item.url);
-              }
+              const remaining =
+                Math.min(def.budgets.readable_sources ?? 20, 20) -
+                state.sources.length;
+              await inPairs(
+                found
+                  .filter((item) => policy.allows(item.url))
+                  .slice(0, Math.max(0, Math.min(3, remaining))),
+                (item) => fetchSource(item.url),
+              );
             } else if (["fetch_page", "read_github"].includes(action.tool))
               await fetchSource(action.input.url);
             else if (action.tool === "read_skill_resource") {
@@ -906,9 +1199,42 @@ export async function runExplore(
       return "researched";
     },
     assess_evidence: async () => {
+      // Older checkpoints have no substep marker. Recover only the known
+      // post-assessment interruption with the same source selection.
+      const legacyReplan =
+        previous?.status === "interrupted" &&
+        state.interruption?.includes(
+          "Cannot read properties of undefined (reading 'get')",
+        ) &&
+        state.evidenceSize === state.chunks.length &&
+        state.gaps?.length;
+      if (
+        !changed &&
+        !state.sourceUrls.length &&
+        (state.pendingReplan || legacyReplan)
+      ) {
+        state.questions = state.gaps;
+        delete state.interruption;
+        await replan();
+        return "retry_with_budget";
+      }
+      delete state.pendingReplan;
+      delete state.interruption;
       const missing = state.sourceUrls.filter(
         (url) => !state.sources.some((s) => s.requestedUrls.includes(url)),
       );
+      if (
+        !state.chunks.length &&
+        !missing.length &&
+        state.rounds < Math.min(def.budgets.research_rounds ?? 3, 2) &&
+        state.teachingPlan
+      ) {
+        state.gaps = [
+          "尚未取得可读正文，调整关键词或资料类型，遵守原有站点约束",
+        ];
+        await replan();
+        return "retry_with_budget";
+      }
       if (!state.chunks.length || missing.length) {
         state.questions = [
           `需要可读取原文：${missing.join(", ") || state.goal}`,
@@ -950,12 +1276,21 @@ export async function runExplore(
         claims: state.claims,
         gaps: state.gaps,
       });
+      const prior = state.evidenceSize ?? 0;
+      state.stagnant =
+        state.chunks.length > prior ? 0 : (state.stagnant ?? 0) + 1;
+      state.evidenceSize = state.chunks.length;
       if (state.gaps.length) {
+        if (state.stagnant >= 2) {
+          state.questions = [
+            "连续两轮没有新增证据，请补充资料或缩小目标。",
+            ...state.gaps,
+          ];
+          return "needs_input";
+        }
         state.questions = state.gaps;
         if (state.rounds < Math.min(def.budgets.research_rounds ?? 3, 3)) {
-          const replan = await ask("research", context());
-          state.actions = replan.actions;
-          state.researchQuestions = replan.questions;
+          await replan();
         }
         return state.rounds < Math.min(def.budgets.research_rounds ?? 3, 3)
           ? "retry_with_budget"
@@ -978,6 +1313,11 @@ export async function runExplore(
         throw Error("Outline essential claim coverage incomplete");
       state.title = r.title;
       state.sections = r.sections;
+      await emit(
+        "chapters",
+        "done",
+        r.sections.map((section, i) => i + 1 + ". " + section.title).join("\n"),
+      );
       state.sectionIndex = 0;
       state.drafts = [];
       return "planned";
@@ -1208,7 +1548,15 @@ export async function runExplore(
       saver.save("receipts", receiptId, receipt);
       state.receipt = receipt;
       state.status = "ready";
-      state.reply = "材料已通过来源映射检查与语义复核；代码示例未执行。";
+      state.reply = state.teachingPlan
+        ? "学习材料已就绪。" +
+          (state.sections.length > 1
+            ? "建议从《" + state.sections[0].title + "》开始。"
+            : "") +
+          "\n\n学习后可以这样自测：\n" +
+          state.teachingPlan.objectives.map((o) => "\n- " + o.check).join("") +
+          "\n\n材料已核对来源，代码示例未执行。"
+        : "材料已通过来源映射检查与语义复核；代码示例未执行。";
       return "published";
     },
     append_confirmed_memory: async () => {
@@ -1237,105 +1585,81 @@ export async function runExplore(
     },
     end: async () => "done",
   };
-  const S = Annotation.Root({ data: Annotation({ reducer: (_a, b) => b }) });
-  const graph = new StateGraph(S);
   const nodes = new Map(def.nodes.map((n) => [n.id, n]));
-  for (const node of def.nodes) {
-    if (!handlers[node.type])
-      throw Error("Unsupported workflow node " + node.type);
-    graph.addNode(node.id, async () => {
-      activeSignal.throwIfAborted();
-      await pruneRuns({
-        root,
-        saver,
-        maxBytes: state.storageMaxBytes ?? 1024 ** 3,
-        protectedRunIds: [runId],
-      });
-      for (const id of state.skillIds)
-        if (node.type !== "resolve_skills") {
-          const current = await store.loadSkill(id);
-          if (
-            state.skillVersions?.find((s) => s.id === id)?.hash !== current.hash
-          )
-            throw Error("Skill version changed during run: " + id);
-        }
-      await emit(
-        node.id,
-        "running",
-        node.instructions ? (def.instructions?.[node.instructions] ?? "") : "",
-      );
-      if (node.instructions) {
-        state.nodeInstructions = def.instructions?.[node.instructions];
+  let lastMaintenance = Date.now();
+  async function step(node) {
+    if (!node || !handlers[node.type]) throw Error("Invalid learning action");
+    activeSignal.throwIfAborted();
+    if (Date.now() - lastMaintenance >= 30 * 60 * 1000) {
+      saver.cacheEnabled = await spaceForCache(root);
+      await pruneRuns({root, saver, maxBytes: state.storageMaxBytes, protectedRunIds: [runId]});
+      lastMaintenance = Date.now();
+    }
+    for (const id of state.skillIds)
+      if (node.type !== "resolve_skills") {
+        const current = await store.loadSkill(id);
+        if (
+          state.skillVersions?.find((s) => s.id === id)?.hash !== current.hash
+        )
+          throw Error("Skill version changed during run: " + id);
       }
-      const outcome = await handlers[node.type](node);
-      state.outcome = outcome;
-      const edges = def.edges.filter((e) => e.from === node.id);
-      const edge = edges.find((e) => !e.when || e.when === outcome);
-      if (node.type === "await_user") {
-        state.cursor = node.id;
-      } else state.cursor = edge?.to;
-      state.activeModelId = input.modelId;
-      await atomic(join(dir, "manifest.json"), {
-        runId,
-        status: state.status,
-        updatedAt: new Date().toISOString(),
-        workflowVersion: workflow.revision,
-        workflowHash: workflow.hash,
-        skillVersions: state.skillVersions,
-        primaryTagId: state.primaryTagId,
-        budgets: {
-          tokens: state.tokens ?? 0,
-          calls: state.calls,
-          fetches: state.fetches,
-          rounds: state.rounds,
-        },
-        receipt: state.receipt,
-        quality: state.quality,
-      });
-      saver.save("sessions", sessionKey, {
-        runId,
-        state,
-        cursor: state.cursor,
-        status: state.status,
-        updatedAt: new Date().toISOString(),
-        workflowVersion: workflow.revision,
-        workflowHash: workflow.hash,
-        workflowSnapshot: workflow,
-        turnId: input.turnId,
-      });
-      return { data: structuredClone(state) };
+    const activityId = node.id + ":" + randomUUID();
+    await emit(node.id, "running", "", activityId);
+    if (node.instructions) {
+      state.nodeInstructions = def.instructions?.[node.instructions];
+    }
+    const outcome = await handlers[node.type](node);
+    state.outcome = outcome;
+    const edges = def.edges.filter((e) => e.from === node.id);
+    const edge = edges.find((e) => !e.when || e.when === outcome);
+    if (node.type === "await_user") {
+      state.cursor = node.id;
+    } else state.cursor = edge?.to;
+    state.activeModelId = input.modelId;
+    await atomic(join(dir, "manifest.json"), {
+      runId,
+      status: state.status,
+      updatedAt: new Date().toISOString(),
+      workflowVersion: workflow.revision,
+      workflowHash: workflow.hash,
+      skillVersions: state.skillVersions,
+      primaryTagId: state.primaryTagId,
+      budgets: {
+        tokens: state.tokens ?? 0,
+        calls: state.calls,
+        fetches: state.fetches,
+        rounds: state.rounds,
+      },
+      receipt: state.receipt,
+      quality: state.quality,
     });
+    saver.save("sessions", sessionKey, {
+      runId,
+      state,
+      cursor: state.cursor,
+      status: state.status,
+      updatedAt: new Date().toISOString(),
+      workflowVersion: workflow.revision,
+      workflowHash: workflow.hash,
+      workflowSnapshot: workflow,
+      turnId: input.turnId,
+    });
+    await emit(node.id, "done", "", activityId);
+    if (
+      state.status === "clarify" ||
+      state.status === "needs_sources" ||
+      node.type === "end"
+    )
+      return;
+    if (!edge)
+      throw Error("Unhandled learning outcome " + node.id + ":" + outcome);
+    return edge.to;
   }
-  graph.addConditionalEdges(START, () =>
-    nodes.get(start)?.type === "await_user"
-      ? (def.edges.find((e) => e.from === start && e.when === "resumed")?.to ??
-        END)
-      : start,
-  );
-  for (const node of def.nodes)
-    graph.addConditionalEdges(node.id, () => {
-      if (
-        state.status === "clarify" ||
-        state.status === "needs_sources" ||
-        node.type === "end"
-      )
-        return END;
-      if (node.type === "await_user")
-        return (
-          def.edges.find((e) => e.from === node.id && e.when === "resumed")
-            ?.to ?? END
-        );
-      const exits = def.edges.filter((e) => e.from === node.id);
-      const edge = exits.find((e) => !e.when || e.when === state.outcome);
-      if (!edge && node.type !== "end")
-        throw Error(`Unhandled workflow outcome ${node.id}:${state.outcome}`);
-      return edge?.to ?? END;
-    });
-
   try {
     const limit = Number(process.env.TIKER_EXPLORE_MAX_BYTES ?? 1024 ** 3);
     const maxBytes =
       Number.isSafeInteger(limit) && limit >= 1048576 ? limit : 1024 ** 3;
+    saver.cacheEnabled=await spaceForCache(root);
     state.storageMaxBytes = maxBytes;
     await pruneRuns({ root, saver, maxBytes, protectedRunIds: [runId] });
     const correction = input.text
@@ -1357,17 +1681,82 @@ export async function runExplore(
       });
       await memory();
     }
-    await graph.compile({ checkpointer: saver }).invoke(
-      { data: state },
-      {
-        configurable: {
-          thread_id: runId + "-" + hash(state.answers).slice(0, 16),
-        },
+    if (state.sourceUrls.some((url) => !policy.allows(url))) {
+      state.status = "clarify";
+      state.reply =
+        "指定资料与学习偏好冲突。请调整仅限或排除网站，再重新提交。";
+      state.cursor = def.entry;
+    }
+    if (documentRequest && state.status !== "clarify") {
+      const checkpoint = () =>
+        saver.save("sessions", sessionKey, {
+          runId,
+          state,
+          cursor: def.entry,
+          status: "running",
+          workflowHash: workflow.hash,
+          workflowSnapshot: workflow,
+          turnId: input.turnId,
+        });
+      state.taxonomy = await store.getTaxonomy();
+      const ready = await studyDocument({
+        state,
+        input,
+        profile,
+        model,
+        policy,
+        callTool,
+        fetchSource,
+        checkpoint,
         signal: activeSignal,
-        recursionLimit: 160,
-      },
-    );
+        hash,
+        limits: def.budgets,
+        validate: validateMarkdown,
+        report: (id, label, detail, status = "running", range) => {
+          activeSignal.throwIfAborted();
+          writingBatch = range;
+          progress({ id: "study:" + id, label, detail, state: status });
+        },
+        loadSkills: async () => {
+          await memory();
+          if ((await handlers.resolve_skills()) !== "resolved")
+            throw Error("学习方法暂不可用，请检查探知设置后重试。");
+        },
+      });
+      if (ready) {
+        activeSignal.throwIfAborted();
+        await atomic(join(dir, "evidence.json"), {
+          sources: state.sources,
+          chunks: state.chunks,
+          sections: state.integrated.references,
+        });
+        await handlers.publish_material();
+        state.reply =
+          "《" +
+          state.title +
+          "》已整理完成，共 " +
+          state.sections.length +
+          " 节。参考链接附在各节末尾。";
+        await atomic(join(dir, "manifest.json"), {
+          runId,
+          status: state.status,
+          updatedAt: new Date().toISOString(),
+          receipt: state.receipt,
+          workflowVersion: workflow.revision,
+        });
+      }
+    }
+    let cursor = documentRequest
+      ? undefined
+      : nodes.get(start)?.type === "await_user"
+        ? def.edges.find((e) => e.from === start && e.when === "resumed")?.to
+        : start;
+    for (let steps = 0; cursor && state.status !== "clarify"; steps++) {
+      if (steps >= 160) throw Error("学习任务超过步骤预算");
+      cursor = await step(nodes.get(cursor));
+    }
     const result = {
+      document: documentRequest,
       status: state.status,
       title: state.title ?? state.goal ?? input.topic,
       reply: state.reply ?? state.questions.join("\n"),
@@ -1411,7 +1800,7 @@ export async function runExplore(
     });
     await atomic(join(dir, "manifest.json"), {
       runId,
-      status: "interrupted",
+      status: signal?.aborted ? "stopped" : "interrupted",
       updatedAt: new Date().toISOString(),
       workflowVersion: workflow.revision,
       workflowHash: workflow.hash,
@@ -1422,6 +1811,7 @@ export async function runExplore(
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
+    saver.db.prepare("DELETE FROM active_runs WHERE id=?").run(runId);
     saver.close();
   }
 }
@@ -1450,6 +1840,11 @@ export async function acknowledgeRun({
     receipt.state = "complete";
     receipt.acknowledgedAt = new Date().toISOString();
     session.result.publicationReceipt = receipt;
+    delete session.state.study;
+    delete session.state.drafts;
+    delete session.state.previousFiles;
+    delete session.state.integrated;
+    delete session.state.files;
     saver.save("receipts", receipt.id, receipt);
     saver.save("sessions", key, session);
     const manifestPath = join(
@@ -1461,6 +1856,7 @@ export async function acknowledgeRun({
     const { readFile } = await import("node:fs/promises");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
     await atomic(manifestPath, { ...manifest, receipt });
+    await rm(join(libraryRoot,".tiker/explore/runs",runId,"drafts"),{recursive:true,force:true}).catch(()=>{});
     return { acknowledged: true, receipt };
   } finally {
     saver.close();

@@ -14,7 +14,7 @@ type Props = {
 };
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {month:'2-digit', day:'2-digit'});
-type Branch = { name: string; path: string; count: number; items: ClipTask[]; children: Branch[]; direct?: boolean };
+type Branch = { name: string; path: string; count: number; items: ClipTask[]; children: Branch[] };
 
 function buildTree(groups: Props['groups']) {
   const roots: Branch[] = [];
@@ -33,13 +33,6 @@ function buildTree(groups: Props['groups']) {
       node.count += group.items.length;
       if (path === group.path) node.items = group.items;
       siblings = node.children;
-    }
-  }
-  // 混合目录的直接收藏独立成叶子，不写入新分类。
-  for (const node of nodes.values()) {
-    if (node.children.length && node.items.length) {
-      node.children.unshift({...node, name: '本级收藏', direct: true, count: node.items.length, children: []});
-      node.items = [];
     }
   }
   return roots;
@@ -76,18 +69,20 @@ export default function ArchivedClipGrid({ groups, filtering, children, tagAppea
   }
 
   function branch(node: Branch, depth = 0): ReactNode {
-    const {path, direct, name, count, items} = node;
-    const key = direct ? `direct:${path}` : path;
-    const expanded = !collapsed.includes(key);
+    const {path, name, count, items} = node;
+    const expanded = !collapsed.includes(path);
     const indent = Math.min(depth, 6) * 20;
-    return <section key={key}>
+    return <section key={path}>
       <div className="clip-bar" style={{marginLeft: indent}}>
-        <button type="button" aria-expanded={expanded} title={path} onClick={() => setCollapsed(expanded ? [...collapsed,key] : collapsed.filter(value => value !== key))}>
+        <button type="button" aria-expanded={expanded} title={path} onClick={() => setCollapsed(expanded ? [...collapsed,path] : collapsed.filter(value => value !== path))}>
           {expanded ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}<strong>{name}</strong>{count} 篇
         </button>
-        {!direct && <button type="button" className="clips-icon clip-remove" aria-label={`删除目录 ${path}`} title="删除目录" onClick={() => onDeleteCategory(path)}><Trash2 size={14}/></button>}
+        <button type="button" className="clips-icon clip-remove" aria-label={`删除目录 ${path}`} title="删除目录" onClick={() => onDeleteCategory(path)}><Trash2 size={14}/></button>
       </div>
-      {expanded && (items.length ? <div style={{marginLeft: indent}}>{grid(items)}</div> : node.children.map(child => branch(child, depth + 1)))}
+      {expanded && <>
+        {items.length > 0 && <div style={{marginLeft: indent}}>{grid(items)}</div>}
+        {node.children.map(child => branch(child, depth + 1))}
+      </>}
     </section>;
   }
 

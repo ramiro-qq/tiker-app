@@ -61,3 +61,12 @@ test('all required URLs in a V2 response can reopen after persistence', () => {
   }, 'question');
   assert.deepEqual(parseStore(JSON.stringify({ sessions: [paused] })).sessions[0].sourceUrls, sourceUrls);
 });
+test('same-name follow-ups keep each previous card under its own reply',()=>{
+ const result={status:'ready',title:'A',reply:'done',sources:[],files:[{name:'same.md',title:'A',markdown:'first'}]};
+ const first=applyExploreResult(newSession('learn'),result,'answer1');
+ const second=applyExploreResult(first,{...result,files:[{...result.files[0],markdown:'second'}]},'answer2');
+ const restored=parseStore(JSON.stringify({activeId:second.id,sessions:[second]})).sessions[0];
+ assert.equal(restored.files.length,2);
+ assert.equal(restored.files.find(f=>f.id===restored.selectedId).markdown,'second');
+ assert.equal(restored.files.find(f=>f.responseId==='answer1').markdown,'first');
+});

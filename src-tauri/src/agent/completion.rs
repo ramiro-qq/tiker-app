@@ -54,6 +54,21 @@ pub async fn complete_with_timeout(
 mod learning_stream_tests {
     use super::*;
     #[test]
+    fn only_model_output_renews_idle_deadline() {
+        let mut stream = CompletionStream::default();
+        stream
+            .feed(b": ping\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\n")
+            .unwrap();
+        assert_eq!(stream.outputs, 0);
+        for key in ["reasoning_content", "content"] {
+            let data = serde_json::json!({"choices":[{"delta":{(key):"x"}}]});
+            stream.feed(format!("data: {data}\n\n").as_bytes()).unwrap();
+        }
+        assert_eq!(stream.outputs, 2);
+        assert_eq!(stream.text, "x");
+    }
+
+    #[test]
     fn streamed_completion_handles_split_utf8_and_ignores_reasoning() {
         let wire = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: [DONE]\n\n";
         let mut stream = CompletionStream::default();
@@ -164,6 +179,7 @@ mod learning_stream_tests {
 // Only the public content delta is assembled. Provider reasoning fields are never surfaced.
 #[derive(Default)]
 struct CompletionStream {
+    outputs: usize,
     pending: Vec<u8>,
     data: Vec<String>,
     text: String,
@@ -203,7 +219,15 @@ impl CompletionStream {
             return Err("模型服务在输出过程中返回错误，请重试或更换模型".into());
         }
         check_finish_reason(&value)?;
-        if let Some(content) = value["choices"][0]["delta"]["content"].as_str() {
+        let delta = &value["choices"][0]["delta"];
+        // 心跳不续期；推理数据只计活动，不保存或展示。
+        if ["content", "reasoning_content", "reasoning"]
+            .iter()
+            .any(|key| delta[*key].as_str().is_some_and(|s| !s.is_empty()))
+        {
+            self.outputs += 1;
+        }
+        if let Some(content) = delta["content"].as_str() {
             self.text.push_str(content);
         }
         Ok(())
@@ -228,6 +252,51 @@ fn check_finish_reason(value: &serde_json::Value) -> Result<(), String> {
         _ => Ok(()),
     }
 }
+fn context_limit(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body).to_lowercase();
+    [
+        "context_length_exceeded",
+        "maximum context length",
+        "context window exceeded",
+        "input is too long",
+        "prompt is too long",
+        "context length exceeds",
+        "上下文长度超限",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
+}
+
+// Only inspect a bounded prefix. Never send provider error bodies to the UI.
+pub(crate) async fn rejected_context(response: &mut reqwest::Response) -> bool {
+    if response.status().as_u16() == 413 {
+        return true;
+    }
+    if !matches!(response.status().as_u16(), 400 | 422) {
+        return false;
+    }
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut prefix = Vec::new();
+        while let Ok(Some(chunk)) = response.chunk().await {
+            prefix.extend_from_slice(&chunk[..chunk.len().min(8192 - prefix.len())]);
+            if prefix.len() == 8192 {
+                break;
+            }
+        }
+        context_limit(&prefix)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[test]
+fn distinguishes_prompt_overflow_from_auth_and_format_errors() {
+    assert!(context_limit(b"maximum context length is 4096"));
+    assert!(context_limit(b"context_length_exceeded"));
+    assert!(!context_limit(b"unsupported stream parameter"));
+    assert!(!context_limit(b"invalid api key"));
+}
+
 fn completion_http_error(status: u16) -> String {
     let reason = match status {
         401 | 403 => "认证失败或无访问权限，请检查 API Key 和模型权限",
@@ -242,54 +311,122 @@ pub async fn complete_with_progress(
     api_key: &str,
     messages: serde_json::Value,
     seconds: u64,
-    mut on_progress: impl FnMut(&str) + Send,
+    on_progress: impl FnMut(&str) + Send,
 ) -> Result<String, String> {
+    stream_completion(model, api_key, messages, Some(seconds), on_progress)
+        .await
+        .map_err(|error| error.message())
+}
+
+#[derive(Debug)]
+pub(crate) enum StreamError {
+    Timeout(String),
+    Transient(String),
+    Context(String),
+    Capacity(String),
+    Permanent(String),
+}
+impl StreamError {
+    pub(crate) fn message(self) -> String {
+        match self {
+            Self::Timeout(s)
+            | Self::Context(s)
+            | Self::Capacity(s)
+            | Self::Transient(s)
+            | Self::Permanent(s) => s,
+        }
+    }
+}
+impl From<String> for StreamError {
+    fn from(message: String) -> Self {
+        if message.starts_with("模型达到输出长度上限") || message.starts_with("模型输出过大")
+        {
+            Self::Capacity(message)
+        } else {
+            Self::Permanent(message)
+        }
+    }
+}
+impl From<&str> for StreamError {
+    fn from(message: &str) -> Self {
+        Self::Permanent(message.into())
+    }
+}
+
+pub(crate) async fn stream_completion(
+    model: &Model,
+    api_key: &str,
+    messages: serde_json::Value,
+    total: Option<u64>,
+    mut on_progress: impl FnMut(&str) + Send,
+) -> Result<String, StreamError> {
+    use StreamError::{Timeout, Transient};
     let model = normalize(model.clone())?;
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(MODEL_CONNECT_TIMEOUT_SECS))
-        .timeout(Duration::from_secs(seconds))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
-    let idle = Duration::from_secs(seconds.min(MODEL_IDLE_TIMEOUT_SECS));
-    // Retry only transient failures BEFORE output. Never silently replay partial generations.
-    let mut attempt = 0;
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(seconds) = total {
+        builder = builder.timeout(Duration::from_secs(seconds));
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
+    let idle = Duration::from_secs(
+        total
+            .unwrap_or(MODEL_IDLE_TIMEOUT_SECS)
+            .min(MODEL_IDLE_TIMEOUT_SECS),
+    );
+    let first = if total.is_some() {
+        idle
+    } else {
+        Duration::from_secs(180)
+    };
+    // 快读由调用方按组重试，避免两层重试叠加。
+    let mut retry = total.is_some();
+    let mut streaming_requested = true;
+    let mut deadline;
     let mut response = loop {
         let mut request = client
             .post(format!("{}/chat/completions", model.base_url))
-            .json(&serde_json::json!({"model":model.model,"messages":messages,"stream":true}));
+            .json(&serde_json::json!({"model":model.model,"messages":messages,"stream":streaming_requested}));
         if !api_key.is_empty() {
             request = request.bearer_auth(api_key);
         }
-        let result = tokio::time::timeout(idle, request.send()).await;
+        deadline = tokio::time::Instant::now() + first;
+        let result = tokio::time::timeout_at(deadline, request.send()).await;
         match result {
-            Ok(Ok(response)) => {
+            Ok(Ok(mut response)) => {
+                if rejected_context(&mut response).await {
+                    return Err(StreamError::Context("模型上下文超过传输预算".into()));
+                }
                 let status = response.status().as_u16();
-                if [502, 503, 504].contains(&status) && attempt == 0 {
-                    attempt += 1;
+                if [502, 503, 504].contains(&status) && retry {
+                    retry = false;
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
                 // Older custom gateways can reject the stream parameter.
-                if [400, 422, 501].contains(&status) {
-                    let text = complete_with_timeout(&model, api_key, messages, seconds).await?;
-                    on_progress(&text);
-                    return Ok(text);
+                if streaming_requested && [400, 422, 501].contains(&status) {
+                    streaming_requested = false;
+                    continue;
                 }
                 if !response.status().is_success() {
-                    return Err(completion_http_error(status));
+                    let message = completion_http_error(status);
+                    return Err(match status {
+                        408 | 504 => Timeout(message),
+                        429 | 500 | 502 | 503 => Transient(message),
+                        _ => message.into(),
+                    });
                 }
                 break response;
             }
-            Ok(Err(e)) if e.is_connect() && attempt == 0 => {
-                attempt += 1;
+            Ok(Err(e)) if e.is_connect() && retry => {
+                retry = false;
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             Ok(Err(e)) if e.is_timeout() => {
-                return Err("等待模型响应超时，服务可能繁忙，请重试或更换模型".into());
+                return Err(Timeout("等待模型响应超时，请重试或更换模型".into()));
             }
-            Ok(Err(_)) => return Err("无法连接模型服务，请检查 Base URL 和网络".into()),
-            Err(_) => return Err("模型连续 120 秒未响应，请重试或更换模型".into()),
+            Ok(Err(_)) => return Err(Transient("无法连接模型服务，请检查 Base URL 和网络".into())),
+            Err(_) => return Err(Timeout(format!("模型在 {} 秒内未响应", first.as_secs()))),
         }
     };
     let streaming = response
@@ -298,13 +435,19 @@ pub async fn complete_with_progress(
         .and_then(|s| s.to_str().ok())
         .is_some_and(|s| s.contains("text/event-stream"));
     if !streaming {
-        let value: serde_json::Value = response.json().await.map_err(|e| {
-            if e.is_timeout() {
-                format!("模型生成超过 {seconds} 秒，材料尚未完成，请缩小学习范围或更换模型")
-            } else {
-                "模型响应读取失败或未返回有效 JSON，请重试".into()
-            }
-        })?;
+        if let Some(seconds) = total {
+            deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+        }
+        let value: serde_json::Value = tokio::time::timeout_at(deadline, response.json())
+            .await
+            .map_err(|_| Timeout("等待模型完整响应超时".into()))?
+            .map_err(|e| {
+                if e.is_timeout() {
+                    Timeout("模型生成超时".into())
+                } else {
+                    Transient("模型响应读取失败或未返回有效 JSON，请重试".into())
+                }
+            })?;
         check_finish_reason(&value)?;
         let text = value["choices"][0]["message"]["content"]
             .as_str()
@@ -317,20 +460,33 @@ pub async fn complete_with_progress(
     let mut stream = CompletionStream::default();
     let mut reported = 0;
     loop {
-        let chunk = tokio::time::timeout(idle, response.chunk())
+        if total.is_some() {
+            deadline = tokio::time::Instant::now() + idle;
+        }
+        let chunk = tokio::time::timeout_at(deadline, response.chunk())
             .await
-            .map_err(|_| "模型连续 120 秒未输出，连接可能已停滞，请重试或更换模型")?
+            .map_err(|_| {
+                Timeout(if stream.outputs == 0 {
+                    format!("模型在 {} 秒内未返回首段内容", first.as_secs())
+                } else {
+                    format!("模型连续 {} 秒未输出", idle.as_secs())
+                })
+            })?
             .map_err(|e| {
                 if e.is_timeout() {
-                    format!("模型生成超过 {seconds} 秒，材料尚未完成，请缩小学习范围或更换模型")
+                    Timeout("模型生成超时，请重试".into())
                 } else {
-                    "模型连接中断，未收到完整材料，请重试".into()
+                    Transient("模型连接中断，未收到完整材料，请重试".into())
                 }
             })?;
         let Some(chunk) = chunk else {
             break;
         };
+        let previous = stream.outputs;
         stream.feed(&chunk)?;
+        if stream.outputs != previous {
+            deadline = tokio::time::Instant::now() + idle;
+        }
         let count = stream.text.chars().count();
         if count >= reported + 200 || (reported == 0 && count > 0) {
             on_progress(&stream.text);
@@ -340,7 +496,13 @@ pub async fn complete_with_progress(
             break;
         }
     }
-    let text = stream.finish()?;
+    let text = stream.finish().map_err(|message| {
+        if message.starts_with("模型连接中断") {
+            Transient(message)
+        } else {
+            message.into()
+        }
+    })?;
     on_progress(&text);
     Ok(text)
 }

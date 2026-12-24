@@ -37,6 +37,11 @@ export class ContentQueue {
     this.state = { ...this.state, ...patch };
     this.listeners.forEach(listener => listener());
   }
+  hydrate(data: ContentSnapshot) {
+    if (this.state.pending || data.libraryId !== this.state.data.libraryId || data.revision !== this.state.data.revision) return false;
+    this.update({data});
+    return true;
+  }
   write(collection: Collection, next: CollectionValue) {
     if (JSON.stringify(this.state.data[collection]) === JSON.stringify(next)) return;
     const op = { collection, base: structuredClone(this.state.data[collection]), next: structuredClone(next) };
@@ -83,4 +88,34 @@ export class ContentQueue {
     }
     return true;
   }
+}
+
+// The base is needed only for rows we changed. A separate list preserves drag order.
+export function compactOperation(op: ContentOperation) {
+  const before = Array.isArray(op.base) ? op.base : op.base.sessions;
+  const after = Array.isArray(op.next) ? op.next : op.next.sessions;
+  const old = new Map(before.map(row => [row.id, row] as const));
+  const unchanged = new Set(after.filter(row => JSON.stringify(old.get(row.id)) === JSON.stringify(row)).map(row => row.id));
+  const reduce = (value: CollectionValue) => Array.isArray(value)
+    ? value.filter(row => !unchanged.has(row.id))
+    : { ...value, sessions: value.sessions.filter(row => !unchanged.has(row.id)) };
+  return { collection: op.collection, base: reduce(op.base), next: reduce(op.next), order: after.map(row => row.id) };
+}
+
+export function recoverOperations(snapshot: ContentSnapshot, journal: ReturnType<typeof compactOperation>[]): ContentOperation[] {
+  let current = snapshot;
+  return journal.map(op => {
+    if (!Array.isArray(op.order) || !['library','learning'].includes(op.collection)) throw new Error('无效的恢复日志');
+    const rows = (value: CollectionValue) => Array.isArray(value) ? value : value.sessions;
+    const touched = new Set([...rows(op.base), ...rows(op.next)].map(row => row.id));
+    const unchanged = rows(current[op.collection]).filter(row => !touched.has(row.id));
+    const positions = new Map(op.order.map((id, i) => [id, i]));
+    const expand = (value: CollectionValue): CollectionValue => {
+      const list = [...rows(value), ...unchanged].sort((a,b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
+      return (Array.isArray(value) ? list : { ...value, sessions: list }) as CollectionValue;
+    };
+    const result = { collection: op.collection, base: expand(op.base), next: expand(op.next) };
+    current = { ...current, [op.collection]: result.next };
+    return result;
+  });
 }

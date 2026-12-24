@@ -32,6 +32,12 @@ function App({ initialConfig, initialConfigError }: { initialConfig: AppConfig; 
   const [configError, setConfigError] = useState(initialConfigError);
   const [saving, setSaving] = useState(false);
   const persistence = useSyncExternalStore(content.subscribe, content.getSnapshot);
+  const [historyWarning, setHistoryWarning] = useState(false);
+  useEffect(() => {
+    const warn = (event: Event) => setHistoryWarning((event as CustomEvent<boolean>).detail);
+    window.addEventListener('tiker:history-warning', warn);
+    return () => window.removeEventListener('tiker:history-warning', warn);
+  }, []);
   const [contentError, setContentError] = useState('');
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
   const [workspaceSwitching, setWorkspaceSwitching] = useState(false);
@@ -179,6 +185,7 @@ function App({ initialConfig, initialConfigError }: { initialConfig: AppConfig; 
     {workspaceSwitching ? <div className="empty-state" role="status">正在安全切换资料库…</div> : welcome ? <Welcome onEnter={() => setWelcome(false)} /> : <>
       <Navigation view={reading ? "library" : view} onNavigate={navigate} />
       <div className="workspace" key={`${workspaceEpoch}-${persistence.data.libraryId}`}>
+        {historyWarning && !persistence.pending && !persistence.error && !contentError && <div className="config-status app-status" role="status">资料库数据库已达到 2 GiB。建议整理历史会话和文档，应用不会自动删除这些内容。<button onClick={() => setHistoryWarning(false)}>知道了</button></div>}
         {(persistence.pending > 0 || persistence.error || contentError) && <div className="config-status app-status content-persist-status" role={persistence.error || contentError ? 'alert' : 'status'}>
           {persistence.error || contentError ? `资料尚未完整保存：${persistence.error || contentError}` : `正在保存 ${persistence.pending} 项修改…`}
           {(persistence.error || contentError) && <><button onClick={() => { void content.retry().then(() => setContentError('')).catch(error => setContentError(String(error))); }}>重试保存</button><button onClick={() => {

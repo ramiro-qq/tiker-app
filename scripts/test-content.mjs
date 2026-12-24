@@ -61,3 +61,13 @@ test('older remote responses cannot roll back the acknowledged revision',()=>{
  assert.equal(queue.acceptRemote({...initial(),revision:3,library:[]}),false);
  assert.equal(queue.getSnapshot().data.revision,5);
 });
+
+test('compact journal omits untouched bodies and preserves reorder, deletion and new remote rows',async()=>{
+ const {compactOperation,recoverOperations}=await import('../src/services/contentQueue.ts');
+ const a={id:'a',content:'large unrelated text'},b={id:'b'},c={id:'c'};
+ const patch=compactOperation({collection:'library',base:[a,b],next:[c,a]});
+ assert.ok(!JSON.stringify(patch).includes(a.content));
+ const [op]=recoverOperations({...initial(),library:[a,b,{id:'d'}]},[patch]);
+ assert.deepEqual(op.next,[c,a,{id:'d'}]);
+ assert.ok(op.base.some(row=>row.id==='b'));
+});

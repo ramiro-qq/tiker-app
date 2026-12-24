@@ -1,8 +1,10 @@
+use crate::storage::{device, err, library};
+use rusqlite::{Connection, OptionalExtension, params};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use std::{fs, path::Path};
 use std::{
-    fs,
-    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -11,7 +13,7 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     id: String,
@@ -215,7 +217,7 @@ impl ClipTasks {
         Ok(())
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Edit {
     title: String,
@@ -305,13 +307,7 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
-fn path(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join(name))
-}
+#[cfg(test)]
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     fs::create_dir_all(path.parent().ok_or("无效存储路径")?).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("tmp");
@@ -339,8 +335,11 @@ fn change<T>(
     refresh_archives(app, &mut data)?;
     let mut next = data.clone();
     let result = update(&mut next)?;
-    save_scoped(app, &next)?;
+    save_scoped(app, &next, &data)?;
     *data = next;
+    if let Ok(dir) = crate::content_store::directory(app) {
+        crate::indexer::schedule(app, &dir);
+    }
     let _ = app.emit("clips:changed", ());
     Ok(result)
 }
@@ -761,6 +760,7 @@ fn start_worker(app: tauri::AppHandle) {
         }
     });
 }
+#[cfg(test)]
 fn load_tasks(file: &Path) -> Result<Store, String> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -782,6 +782,10 @@ fn load_tasks(file: &Path) -> Result<Store, String> {
     } else {
         Store::default()
     };
+    normalize(&mut store);
+    Ok(store)
+}
+fn normalize(store: &mut Store) {
     for t in &mut store.tasks {
         if t.state == "提取中" || (t.state == "待确认" && t.metadata_version == 0) {
             t.state = "排队中".into();
@@ -793,19 +797,42 @@ fn load_tasks(file: &Path) -> Result<Store, String> {
             add_category(&mut store.categories, &category);
         }
     }
-    Ok(store)
 }
 pub fn setup(app: &tauri::AppHandle) -> Result<(), String> {
-    let file = path(app, "clips.json")?;
-    let tasks = load_tasks(&file)?;
-    if file.exists() {
-        write_json(&file, &tasks)?;
-    }
+    let db = device(app)?;
+    let settings = db
+        .query_row(
+            "SELECT value FROM preferences WHERE key='extraction'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(err)?
+        .map(|v| serde_json::from_str(&v))
+        .transpose()
+        .map_err(err)?
+        .unwrap_or_default();
+    let mut tasks = Store {
+        settings,
+        tasks: load_rows(&db, false)?,
+        categories: vec![],
+    };
+    normalize(&mut tasks);
     *app.state::<ClipTasks>()
         .data
         .lock()
         .map_err(|_| "剪藏存储不可用")? = tasks;
-    start_worker(app.clone());
+    if app
+        .state::<ClipTasks>()
+        .data
+        .lock()
+        .map_err(err)?
+        .tasks
+        .iter()
+        .any(|task| task.state == "排队中")
+    {
+        start_worker(app.clone());
+    }
     Ok(())
 }
 #[tauri::command]
@@ -1028,63 +1055,193 @@ pub async fn check_clip_links(
     Ok(CheckBatch { results, cancelled })
 }
 
+fn load_rows(db: &Connection, archive: bool) -> Result<Vec<Task>, String> {
+    let sql = if archive {
+        "SELECT data FROM clips ORDER BY position"
+    } else {
+        "SELECT data FROM clip_jobs ORDER BY position"
+    };
+    db.prepare(sql)
+        .map_err(err)?
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .map(|v| serde_json::from_str(&v.map_err(err)?).map_err(err))
+        .collect()
+}
+fn write_rows(db: &Connection, tasks: &[Task], archive: bool) -> Result<(), String> {
+    let table = if archive { "clips" } else { "clip_jobs" };
+    db.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS kept(id TEXT PRIMARY KEY); DELETE FROM kept;",
+    )
+    .map_err(err)?;
+    let mut put=db.prepare(&format!("INSERT INTO {table} VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET position=excluded.position,state=excluded.state,revision=excluded.revision,url=excluded.url,data=excluded.data WHERE position<>excluded.position OR data<>excluded.data")).map_err(err)?;
+    for (i, t) in tasks
+        .iter()
+        .filter(|t| (t.state == "已归档") == archive)
+        .enumerate()
+    {
+        db.execute("INSERT INTO kept VALUES(?)", [&t.id])
+            .map_err(err)?;
+        put.execute(params![
+            t.id,
+            i,
+            t.state,
+            t.revision,
+            t.url,
+            serde_json::to_string(t).map_err(err)?
+        ])
+        .map_err(err)?;
+    }
+    db.execute(
+        &format!("DELETE FROM {table} WHERE id NOT IN (SELECT id FROM kept)"),
+        [],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+// A durable outbox moves new archives off the queue before acknowledging them.
+// Replay is idempotent even if the app stopped just after the library commit.
+fn replay(dev: &Connection, db: &mut Connection, target: &str) -> Result<(), String> {
+    let rows = dev
+        .prepare("SELECT data FROM transfers WHERE target=?")
+        .map_err(err)?
+        .query_map([target], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(err)?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let tx = db.transaction().map_err(err)?;
+    for row in rows {
+        let t: Task = serde_json::from_str(&row).map_err(err)?;
+        tx.execute("INSERT INTO clips SELECT ?,coalesce(max(position),-1)+1,?,?,?,? FROM clips WHERE true ON CONFLICT(id) DO NOTHING",params![t.id,t.state,t.revision,t.url,row]).map_err(err)?;
+        if !t.category.is_empty() {
+            tx.execute("INSERT INTO categories(name) SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM categories WHERE name=?1)",[t.category]).map_err(err)?;
+        }
+    }
+    tx.commit().map_err(err)?;
+    dev.execute("DELETE FROM transfers WHERE target=?", [target])
+        .map_err(err)?;
+    Ok(())
+}
 fn refresh_archives(app: &tauri::AppHandle, data: &mut Store) -> Result<(), String> {
     let Ok(dir) = crate::content_store::directory(app) else {
         return Ok(());
     };
-    let file = dir.join("archives.json");
-    let marker = path(app, "archive-migration.json")?;
-    if !file.exists() {
-        let initial = if marker.exists() {
-            Store::default()
-        } else {
-            Store {
-                settings: ExtractionSettings::default(),
-                tasks: data
-                    .tasks
-                    .iter()
-                    .filter(|t| t.state == "已归档")
-                    .cloned()
-                    .collect(),
-                categories: data.categories.clone(),
-            }
-        };
-        crate::content_store::atomic(&file, &initial)?;
-        if !marker.exists() {
-            crate::content_store::atomic(&path(app, "clips-legacy-backup.json")?, data)?;
-            crate::content_store::atomic(&marker, &serde_json::json!({"workspace":dir}))?;
-        }
+    let dev = device(app)?;
+    let mut db = library(&dir)?;
+    if let Some(id) = db
+        .query_row("SELECT id FROM library", [], |r| r.get::<_, String>(0))
+        .optional()
+        .map_err(err)?
+    {
+        replay(&dev, &mut db, &format!("{}:{}", id, dir.display()))?;
     }
-    let archives: Store = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
-        .map_err(|_| "本地归档记录损坏")?;
+    let tasks = load_rows(&db, true)?;
+    let categories = db
+        .prepare("SELECT name FROM categories ORDER BY position")
+        .map_err(err)?
+        .query_map([], |r| r.get(0))
+        .map_err(err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(err)?;
+    let archived = tasks
+        .iter()
+        .map(|t| &t.id)
+        .collect::<std::collections::HashSet<_>>();
     data.tasks
-        .retain(|t| t.state != "已归档" && !archives.tasks.iter().any(|a| a.id == t.id));
-    data.tasks.extend(archives.tasks);
-    data.categories = archives.categories;
+        .retain(|t| t.state != "已归档" && !archived.contains(&t.id));
+    data.tasks.extend(tasks);
+    data.categories = categories;
     Ok(())
 }
-fn save_scoped(app: &tauri::AppHandle, data: &Store) -> Result<(), String> {
+fn save_scoped(app: &tauri::AppHandle, data: &Store, previous: &Store) -> Result<(), String> {
     let dir = crate::content_store::directory(app)?;
-    let archives = Store {
-        settings: ExtractionSettings::default(),
-        tasks: data
-            .tasks
+    let mut dev = device(app)?;
+    let mut db = library(&dir)?;
+    let old = previous
+        .tasks
+        .iter()
+        .filter(|t| t.state == "已归档")
+        .map(|t| (&t.id, t))
+        .collect::<std::collections::HashMap<_, _>>();
+    let archived = data
+        .tasks
+        .iter()
+        .filter(|t| t.state == "已归档")
+        .collect::<Vec<_>>();
+    let changed = previous.categories != data.categories
+        || archived.len() != old.len()
+        || archived
             .iter()
-            .filter(|t| t.state == "已归档")
-            .cloned()
-            .collect(),
-        categories: data.categories.clone(),
-    };
-    crate::content_store::atomic(&dir.join("archives.json"), &archives)?;
-    let mut transient = data.clone();
-    transient.tasks.retain(|t| t.state != "已归档");
-    transient.categories.clear();
-    crate::content_store::atomic(&path(app, "clips.json")?, &transient)
+            .any(|t| old.get(&t.id).is_none_or(|prior| *prior != *t));
+    let tx = dev.transaction().map_err(err)?;
+    let mut target = String::new();
+    if changed {
+        let id = db
+            .query_row("SELECT id FROM library", [], |r| r.get::<_, String>(0))
+            .map_err(err)?;
+        target = format!("{}:{}", id, dir.display());
+        for task in archived.into_iter().filter(|t| !old.contains_key(&t.id)) {
+            tx.execute(
+                "INSERT INTO transfers VALUES(?,?,?)",
+                params![task.id, target, serde_json::to_string(task).map_err(err)?],
+            )
+            .map_err(err)?;
+        }
+    }
+    write_rows(&tx, &data.tasks, false)?;
+    tx.execute("INSERT INTO preferences VALUES('extraction',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",[serde_json::to_string(&data.settings).map_err(err)?]).map_err(err)?;
+    tx.commit().map_err(err)?;
+    if !changed {
+        return Ok(());
+    }
+    let tx = db.transaction().map_err(err)?;
+    write_rows(&tx, &data.tasks, true)?;
+    for (pos, name) in data.categories.iter().enumerate() {
+        tx.execute("INSERT INTO categories VALUES(?,?) ON CONFLICT(position) DO UPDATE SET name=excluded.name WHERE name<>excluded.name",params![pos,name]).map_err(err)?;
+    }
+    tx.execute(
+        "DELETE FROM categories WHERE position>=?",
+        [data.categories.len()],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)?;
+    dev.execute("DELETE FROM transfers WHERE target=?", [target])
+        .map_err(err)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sqlite_queue_and_archive_replay_are_scoped_and_idempotent() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let dev =
+            crate::storage::connect(&dir, "device.sqlite", include_str!("storage/device.sql"))
+                .unwrap();
+        let mut db = library(&dir).unwrap();
+        let mut t = task();
+        write_rows(&dev, &[t.clone()], false).unwrap();
+        assert_eq!(load_rows(&dev, false).unwrap()[0].id, t.id);
+        t.state = "已归档".into();
+        for _ in 0..2 {
+            dev.execute(
+                "INSERT INTO transfers VALUES(?,'A',?)",
+                params![t.id, serde_json::to_string(&t).unwrap()],
+            )
+            .unwrap();
+            let before = load_rows(&db, true).unwrap().len();
+            replay(&dev, &mut db, "B").unwrap();
+            assert_eq!(load_rows(&db, true).unwrap().len(), before);
+            replay(&dev, &mut db, "A").unwrap();
+            assert_eq!(load_rows(&db, true).unwrap().len(), 1);
+        }
+        drop((db, dev));
+        fs::remove_dir_all(dir).unwrap();
+    }
     fn task() -> Task {
         serde_json::from_value(serde_json::json!({"id":"test-1","url":"https://example.com","title":"未提取","requirements":"","state":"提取中","content":"","summary":"","category":"待整理","tags":[],"notes":"","error":null,"createdAt":1,"updatedAt":1,"revision":0})).unwrap()
     }

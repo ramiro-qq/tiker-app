@@ -3,6 +3,9 @@ mod explore;
 mod browser_clipper;
 mod clip_tasks;
 mod content_store;
+mod conversations;
+mod storage;
+mod indexer;
 mod file_preview;
 mod learning;
 mod models;
@@ -490,7 +493,10 @@ pub fn run() {
         .manage(quick_read::QuickReadState::default())
         .invoke_handler(tauri::generate_handler![
             tray::finish_close,
+            conversations::reading_store,
+            conversations::content_detail,
             content_store::content_load,
+            indexer::search_index,
             content_store::content_save,
             explore::explore_run,
             explore::explore_cancel,

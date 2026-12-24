@@ -15,6 +15,8 @@ export interface Message {
   text: string;
 }
 export interface Material {
+  responseId?:string;
+  libraryNodeId?:string;
   archived?: boolean;
   status?: 'generating' | 'ready' | 'error' | 'stopped';
   id: string;
@@ -36,6 +38,9 @@ export interface ExploreRunInfo {
   waitingForSources?: boolean;
 }
 export interface LearningSession {
+  deferred?: boolean;
+  startSeq?: number;
+  activity?: import("../../shared/agent/progress").TraceRun[];
   explore?: ExploreRunInfo;
   pendingExplore?: ExploreRunInfo & { sourceCount: number };
   sourceUrls?: string[];
@@ -57,6 +62,7 @@ export interface LearningSession {
   archivedCount: number;
 }
 export interface LearningStore {
+  cursor?: [number,string] | null;
   sessions: LearningSession[];
   activeId: string | null;
 }
@@ -120,9 +126,9 @@ function mergeLegacyReferences(session: LearningSession): LearningSession {
   };
 }
 
-export function parseStore(raw: string | null): LearningStore {
+export function parseStore(raw: string | LearningStore | null): LearningStore {
   if (!raw) return { sessions: [], activeId: null };
-  const data = JSON.parse(raw) as LearningStore;
+  const data = typeof raw === "string" ? JSON.parse(raw) as LearningStore : raw;
   const statuses = [
     "idle",
     "classifying",
@@ -159,6 +165,10 @@ export function parseStore(raw: string | null): LearningStore {
                 typeof q.text === "string" &&
                 q.text.length <= 4000,
             ))) &&
+        (s.activity===undefined || (Array.isArray(s.activity) && s.activity.every(run =>
+          run && typeof run.id==='string' && typeof run.anchorId==='string' && Number.isFinite(run.startedAt)
+          && Array.isArray(run.steps) && run.steps.every(step=>step && typeof step.id==='string' && typeof step.label==='string' && typeof step.detail==='string')
+        ))) &&
         Array.isArray(s.messages) &&
         s.messages.every(
           (m) =>
@@ -199,6 +209,7 @@ export function parseStore(raw: string | null): LearningStore {
         : s,
     ),
     activeId: data.activeId,
+    ...(data.cursor ? {cursor:data.cursor} : {}),
   };
 }
 export function markArchivedFile(session: LearningSession, fileId: string): LearningSession {

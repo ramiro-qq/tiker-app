@@ -1,12 +1,15 @@
 import type { AgentMaterial, AgentMessage, Source } from './contracts';
 
+export interface LearningProfile { prompt: string }
 export interface ExploreInput {
+  learningProfile?: LearningProfile;
   sessionId: string; text: string; topic: string; messages: AgentMessage[];
   modelId: string; sourceUrls?: string[]; previousFiles?: AgentMaterial[];
   expectedLibraryId?: string;
   turnId?: string;
 }
 export interface ExploreResult {
+  document?: boolean;
   status: 'ready' | 'clarify' | 'outside' | 'needs_sources';
   title: string; reply: string; files: AgentMaterial[]; sources: Source[];
   primaryTagId?: string; skillIds?: string[]; runId?: string; sourceUrls?: string[];

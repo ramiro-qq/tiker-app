@@ -141,9 +141,16 @@ pub(super) async fn call(method: &str, params: &Value) -> Result<Value, String> 
     if method == "host.github" && public_url(url)?.host_str() != Some("github.com") {
         return Err("GitHub 读取器只接受 github.com 公开 URL".into());
     }
-    Ok(fetch_result(
-        read_page(&client, url, params["query"].as_str().unwrap_or("")).await?,
-    ))
+    Ok(fetch_result(if params["scoped"] == true {
+        crate::agent::pages::read_restricted_page(
+            &client,
+            url,
+            params["query"].as_str().unwrap_or(""),
+        )
+        .await?
+    } else {
+        read_page(&client, url, params["query"].as_str().unwrap_or("")).await?
+    }))
 }
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 declare module 'simple-mind-map' {
   type Tree = import('./snapshot').MapNode;
-  type NodeRef = { isRoot: boolean };
+  type NodeRef = { isRoot: boolean; getData(key: 'text'): string };
   type Layout = import('./snapshot').Layout;
   export default class MindMap {
     getLayout(): Layout;
@@ -16,7 +16,7 @@ declare module 'simple-mind-map' {
     renderer: {
       root: NodeRef; activeNodeList: NodeRef[];
       activeMultiNode(nodes: NodeRef[]): void;
-      textEdit: { textEditNode?: HTMLElement; hideEditTextBox(): void };
+      textEdit: { showTextEdit: boolean; textEditNode?: HTMLElement; hideEditTextBox(): void };
     };
     view: { translateXY(x: number, y: number): void; fit(): void; enlarge(): void; narrow(): void };
     on(event: 'node_tree_render_end' | 'node_active' | 'data_change', handler: () => void): void;
@@ -24,6 +24,7 @@ declare module 'simple-mind-map' {
     on(event: 'scale', handler: (scale: number) => void): void;
     getData(): Tree;
     setThemeConfig(config: object): void;
+    execCommand(name: 'SET_NODE_TEXT', node: NodeRef, text: string): void;
     execCommand(name: string): void;
     resize(): void;
     destroy(): void;

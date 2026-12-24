@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { X, CornerDownRight, ListPlus, Network, Hand, Minus, Plus, Redo2, Trash2, Undo2 } from 'lucide-react';
+import { X, SmilePlus, CornerDownRight, ListPlus, Network, Hand, Minus, Plus, Redo2, Trash2, Undo2 } from 'lucide-react';
 import Engine from 'simple-mind-map';
 import type { LibraryNode } from './library/model';
 import { encodeMap, layouts, readSnapshot, type Layout } from './mindmap/snapshot';
@@ -42,16 +42,36 @@ type Props = {
   onChange: (content: string) => boolean; onPersist: () => Promise<void>; onRename: () => void; onExit: () => void;
 };
 
+const emojiGroups = [
+  ['表情', '😀开心 😂笑哭 🥰喜欢 😍爱 🤔思考 😎酷 🥳庆祝 😭哭 😮惊讶 😅汗 😴困 😡生气'],
+  ['手势', '👍赞 👎踩 👏鼓掌 🙌欢呼 🤝合作 🙏感谢 👌好 ✌️胜利 💪加油 👀关注 👇下 👉右'],
+  ['标记', '✅完成 ❌错误 ⚠️警告 ❓问题 ❗重要 ⭐星标 🔥热门 ❤️爱心 🟢绿 🟡黄 🔴红 🚩旗帜'],
+  ['工作', '💡想法 🎯目标 🚀启动 📌固定 📝笔记 📅日历 ⏰时间 🔍搜索 📚学习 📊数据 🛠️工具 🎉庆祝'],
+].map(([title, items]) => ({ title, items: items.split(' ').map(item => {
+  const icon = item.slice(0, item.search(/[一-龥]/));
+  return { icon, name: item.slice(icon.length) };
+}) }));
+
+function savedAt(time: number) {
+  return '保存时间：' + new Date(time).toLocaleString('zh-CN', { hour12: false });
+}
+
 export default function MindMap({ file, folderName, saveKey, onChange, onPersist, onRename, onExit }: Props) {
   const [pan, setPan] = useState(false);
-  const [showLayouts, setShowLayouts] = useState(false);
+  const [popup, setPopup] = useState<'layout' | 'emoji' | null>(null);
+  const [query, setQuery] = useState('');
+  const emojiTrigger = useRef<HTMLButtonElement>(null);
+  const caret = useRef<Range | null>(null);
+  const showLayouts = popup === 'layout';
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!showLayouts) return;
+    if (!popup) return;
+    const button = popup === 'emoji' ? emojiTrigger : trigger;
+    panel.current?.querySelector('input')?.focus();
     panel.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
     function dismiss(e: Event) {
-      if (e.target instanceof Node && !panel.current?.contains(e.target) && !trigger.current?.contains(e.target)) setShowLayouts(false);
+      if (e.target instanceof Node && !panel.current?.contains(e.target) && !button.current?.contains(e.target)) setPopup(null);
     }
     document.addEventListener('pointerdown', dismiss, true);
     document.addEventListener('focusin', dismiss);
@@ -59,7 +79,7 @@ export default function MindMap({ file, folderName, saveKey, onChange, onPersist
       document.removeEventListener('pointerdown', dismiss, true);
       document.removeEventListener('focusin', dismiss);
     };
-  }, [showLayouts]);
+  }, [popup]);
   const canvas = useRef<HTMLDivElement>(null);
   const engine = useRef<Engine | null>(null);
   const save = useRef<() => void>(() => {});
@@ -67,7 +87,7 @@ export default function MindMap({ file, folderName, saveKey, onChange, onPersist
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [scale, setScale] = useState(100);
   const [layout, setLayout] = useState<Layout>('mindMap');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(() => savedAt(file.updatedAt));
   const [failed, setFailed] = useState(false);
 
   useLayoutEffect(() => {
@@ -110,7 +130,7 @@ export default function MindMap({ file, folderName, saveKey, onChange, onPersist
     const persist = async (revision: number) => {
       try {
         await onPersist();
-        if (revision === version) setStatus('已保存');
+        if (revision === version) setStatus(savedAt(Date.now()));
       } catch {
         if (revision === version) setStatus('保存失败');
       }
@@ -185,6 +205,33 @@ export default function MindMap({ file, folderName, saveKey, onChange, onPersist
     canvas.current?.focus();
     engine.current?.execCommand(command);
   }
+  const groups = emojiGroups.map(({title, items}) => ({
+    title, items: items.filter(({icon, name}) => (title + icon + name).includes(query.trim())),
+  })).filter(group => group.items.length);
+
+  function closeEmoji(icon?: string) {
+    setPopup(null);
+    const map = engine.current;
+    if (!map) return;
+    const { textEdit, activeNodeList } = map.renderer;
+    const editor = textEdit.textEditNode;
+    if (textEdit.showTextEdit && editor) {
+      editor.focus();
+      const selection = window.getSelection();
+      const range = caret.current;
+      if (selection && range && editor.contains(range.commonAncestorContainer)) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else selection?.collapse(editor, editor.childNodes.length);
+      // Use the native editing operation to preserve the undo stack and input events.
+      if (icon) document.execCommand('insertText', false, icon);
+    } else if (icon && activeNodeList.length === 1) {
+      const node = activeNodeList[0];
+      map.execCommand('SET_NODE_TEXT', node, node.getData('text') + icon);
+      canvas.current?.focus();
+    } else emojiTrigger.current?.focus();
+  }
+
   if (failed) return <div className="lb-empty" role="alert">无法打开思维导图，原始内容已保留。<button onClick={onExit}>退出</button></div>;
   return <section className="mm-editor" data-selection={selection} onKeyDown={e => { if (e.key === 'Escape') setPan(false); }}>
     <div className="mm-canvas" ref={canvas} tabIndex={-1} aria-label="思维导图画布"/>
@@ -195,10 +242,11 @@ export default function MindMap({ file, folderName, saveKey, onChange, onPersist
     }}/>}
     <header className="mm-header mm-panel">
       <button onClick={onExit}><X size={15}/>退出</button>
+      <span className="mm-divider" aria-hidden="true"/>
       <Network size={16}/>
       <h1 className="mm-title" title={[folderName,file.title].filter(Boolean).join(' / ')} onDoubleClick={onRename}>{file.title}</h1>
     </header>
-    {status && <div className="mm-status mm-panel" role="status">{status === '保存失败' ? <button className="mm-retry" onClick={() => save.current()}>保存失败，重试</button> : status}</div>}
+    {status && <div className="mm-status" role="status">{status === '保存失败' ? <button className="mm-retry" onClick={() => save.current()}>保存失败，重试</button> : status}</div>}
     <div className="mm-toolbar mm-panel" role="group" aria-label="思维导图工具栏">
       <div className="mm-tool">
         <button aria-label="新增同级" disabled={selection !== 'branch'} onClick={() => run('INSERT_NODE')}><ListPlus size={19}/></button>
@@ -209,23 +257,57 @@ export default function MindMap({ file, folderName, saveKey, onChange, onPersist
         <span className="mm-tip" role="tooltip">新增子级 · Tab</span>
       </div>
       <div className="mm-tool">
-        <button aria-label="删除节点" disabled={selection !== 'branch'} onClick={() => run('REMOVE_NODE')}><Trash2 size={18}/></button>
-        <span className="mm-tip" role="tooltip">删除节点</span>
-      </div>
-      <div className="mm-tool">
         <button ref={trigger} aria-label="布局" aria-expanded={showLayouts} aria-haspopup="dialog" onClick={() => {
           engine.current?.renderer.textEdit.hideEditTextBox();
-          setShowLayouts(!showLayouts);
+          setPopup(showLayouts ? null : 'layout');
         }}><Network size={19}/></button>
         <span className="mm-tip" role="tooltip">布局</span>
       </div>
+      <div className="mm-tool" onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }} onClick={e => e.stopPropagation()}>
+        <button ref={emojiTrigger} aria-label="表情" aria-expanded={popup === 'emoji'} aria-haspopup="dialog"
+          disabled={selection === 'none'} onClick={() => {
+            if (popup === 'emoji') return closeEmoji();
+            const selection = window.getSelection();
+            const editor = engine.current?.renderer.textEdit.textEditNode;
+            caret.current = selection?.rangeCount && editor?.contains(selection.anchorNode)
+              ? selection.getRangeAt(0).cloneRange() : null;
+            setQuery('');
+            setPopup('emoji');
+          }}><SmilePlus size={19}/></button>
+        <span className="mm-tip" role="tooltip">表情</span>
+      </div>
+      <div className="mm-tool">
+        <button aria-label="删除节点" disabled={selection !== 'branch'} onClick={() => run('REMOVE_NODE')}><Trash2 size={18}/></button>
+        <span className="mm-tip" role="tooltip">删除节点</span>
+      </div>
+      {popup === 'emoji' && <section className="mm-panel mm-emojis" role="dialog" aria-label="插入表情" ref={panel}
+        onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}
+        onKeyDown={e => {
+          e.stopPropagation();
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape') closeEmoji();
+          if (e.key === 'Enter' && e.target instanceof HTMLInputElement) panel.current?.querySelector<HTMLButtonElement>('.mm-grid button')?.click();
+        }}>
+        <div className="mm-search">
+          <input aria-label="搜索表情" placeholder="搜索表情" value={query} onChange={e => setQuery(e.target.value)}/>
+          <button aria-label="关闭表情" onClick={() => closeEmoji()}><X size={16}/></button>
+        </div>
+        <div className="mm-results">
+          {groups.map(({title, items}) => <div key={title}>
+            <strong>{title}</strong>
+            <div className="mm-grid">{items.map(({icon, name}) =>
+              <button key={icon} title={name} aria-label={name} onClick={() => closeEmoji(icon)}>{icon}</button>)}</div>
+          </div>)}
+          {!groups.length && <p>未找到表情</p>}
+        </div>
+      </section>}
       {showLayouts && <section className="mm-panel mm-layouts" role="dialog" aria-label="布局" ref={panel} onKeyDown={e => {
-        if (e.key === 'Escape') { e.stopPropagation(); setShowLayouts(false); trigger.current?.focus(); }
+        if (e.key === 'Escape') { e.stopPropagation(); setPopup(null); trigger.current?.focus(); }
       }}>
         <strong>布局</strong>
         {(Object.keys(previews) as Layout[]).map(id => <button key={id} aria-pressed={id === layout} onClick={() => {
           if (id !== layout) engine.current?.setLayout(id);
-          setShowLayouts(false);
+          setPopup(null);
           trigger.current?.focus();
         }}><LayoutPreview id={id}/>{layouts[id]}</button>)}
       </section>}

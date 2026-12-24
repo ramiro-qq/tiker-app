@@ -1,4 +1,5 @@
-import { ArrowUp, ChevronDown, Sparkles, Square } from "lucide-react";
+import MultiSelect from "../../components/MultiSelect";
+import { ArrowUp, Sparkles, Square } from "lucide-react";
 import type { ModelSettings } from "../../services/models";
 
 export default function Composer({
@@ -73,20 +74,15 @@ export default function Composer({
       <div>
         {leading}
         {!enterToSend && <span className="tz-send-hint">Ctrl + Enter 发送</span>}
-        <label className="tz-model-picker">
-          <Sparkles className="tz-model-icon" size={14} aria-hidden="true" />
-          <select aria-label={modelLabel} value={modelId ?? ""}
-            title={availableModels.find((model) => model.id === modelId)?.name ?? "请在设置模块中添加自定义模型"}
-            disabled={modelsLoading || availableModels.length === 0 || (busy && !allowQueue)}
+        <div className="tz-model-picker">
+          <MultiSelect single label={modelLabel} value={modelId?[modelId]:[]}
+            disabled={!availableModels.length || (busy && !allowQueue)}
             onFocus={onRefreshModels}
-            onChange={(e) => onSelectModel(e.target.value)}>
-            {!modelId && <option value="" disabled>{modelsLoading ? "正在读取模型…" : availableModels.length ? "请选择模型" : "暂无自定义模型"}</option>}
-            {modelId && !availableModels.some((model) => model.id === modelId) &&
-              <option value={modelId} disabled>模型已不可用</option>}
-            {availableModels.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-          </select>
-          <ChevronDown size={14} aria-hidden="true" />
-        </label>
+            options={[{value:"",label:modelId?"跟随设置":modelsLoading?"正在读取模型…":availableModels.length?"请选择模型":"暂无自定义模型"},
+              ...availableModels.map(model=>({value:model.id,label:model.name}))]}
+            onChange={([id])=>onSelectModel(id??"")} />
+          <Sparkles className="tz-model-icon" size={14} aria-hidden="true" />
+        </div>
         {busy && (
           <button
             type="button"

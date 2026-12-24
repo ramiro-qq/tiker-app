@@ -1,6 +1,6 @@
 # 公共 Agent 模块
 
-当前探知页面使用 `explore.ts` → `src-tauri/src/explore/` → `agent-runtime/` 的 V2 链路，实际执行 LangChain / LangGraph。设计及验证记录见 [V2 方案](../../../docs/learning/explore-v2/technical-design.md) 和 [实施记录](../../../docs/learning/explore-v2/implementation-report.md)。
+快读和探知使用 agent-runtime 的 OpenAI Agents SDK 运行时，公共模型策略在 modelPolicy.ts，活动组件在 ActivityList.tsx。参见 [架构方案](../../../docs/tiker-agents-sdk.md)。
 
 以下 `learningAgent.intent/research/generate` 与 `src-tauri/src/agent/learning.rs` 为保留的旧兼容接口，页面已不再通过三阶段接口生成材料。旧流程允许知识补充的描述不适用于 V2；V2 所有事实段落必须通过证据映射及复核。
 
@@ -12,6 +12,8 @@
 | 文件 | 职责 |
 | --- | --- |
 | `learning.ts` | `learningAgent.intent/research/generate`，封装现有命令、取消和进度通道 |
+| `uiStream.ts` | [Vercel AI SDK UI](https://ai-sdk.dev/docs/reference/ai-sdk-ui/read-ui-message-stream) 将 Tauri 累积正文转换为 text-delta，按 ID 合并 data-activity，临时分段小结使用 data-digest。每次调用独立消费，取消后丢弃迟到数据 |
+| `ResponseProgress.tsx` | 快读和探知共用的任务状态、耗时、提醒过滤及活动明细 |
 | `client.ts` | Tauri 适配器，提供 `requestAgent` |
 | `transport.ts` | 与 Tauri 解耦的调用生命周期；请求 ID、AbortSignal、取消、完成后忽略迟到进度 |
 | `contracts.ts` | 学习意图、研究结果、大纲、材料、来源和模型参数类型；不依赖页面状态 |
@@ -21,7 +23,7 @@
 
 `src/services/learning.ts` 保留兼容 API 与归档入口；文件系统归档不是 Agent 工具。
 `src/features/learning/{progress,taskQueue}.ts` 只做兼容导出，新增逻辑请写到公共目录。
-React 的进度展示组件、输入框与会话队列界面继续由探知管理。
+前端使用 ai 包的 readUIMessageStream。原生通道负责请求和取消，SDK UI 负责消息展示，不额外调用模型。仅展示已公开的活动和可展示的正文，探知材料通过审核后再发布。
 正式答复通过 `materialHtml` 解析 Markdown 并清理危险 HTML；用户消息保持原文。流式更新和历史答复共用此入口，HTTP/HTTPS 来源链接交给系统浏览器打开。
 
 ## 后端入口
@@ -46,7 +48,7 @@ React 的进度展示组件、输入框与会话队列界面继续由探知管�
 
 ## 已保留的执行策略
 
-- 探知模型请求：15 秒连接超时、120 秒空闲时限、900 秒总时限。
+- 探知模型请求使用 30 秒连接超时和 180 秒首包及空闲时限。默认学习文档写作按任务剩余时间执行，最长 60 分钟，其他模型请求上限为 900 秒。流式正文仅展示最近 80 个字符，心跳不能延长空闲时限。
 - 仅在输出前对连接失败或 HTTP 502/503/504 重试一次；收到部分输出后不自动重放。
 - HTTP 400/422/501 回退非流式请求；接口直接返回 JSON 时也可读取。
 - 生成长度耗尽、内容过滤、工具调用及未完整结束的流均报告失败。

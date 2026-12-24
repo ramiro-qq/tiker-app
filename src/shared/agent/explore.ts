@@ -5,7 +5,7 @@ import type { ExploreConfiguration, ExploreInput, ExploreResult } from './explor
 
 export const exploreAgent = {
   run: (input: ExploreInput, signal: AbortSignal, progress: (event: ProgressEvent) => void) =>
-    requestAgent<ExploreResult>('explore_run', { input }, { signal, cancelCommand: 'explore_cancel', progress }),
+    requestAgent<ExploreResult>('explore_run', { input: { ...input, output: 'study_document' } }, { signal, cancelCommand: 'explore_cancel', progress }),
   configuration: (action = 'get', payload?: Record<string, unknown>) =>
     requestAgent<ExploreConfiguration>('explore_config', { action, payload: payload ?? {} }),
   proposeWorkflow: (instruction: string, modelId: string) =>

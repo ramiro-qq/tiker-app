@@ -1,7 +1,7 @@
 {
   "name": "tiker",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,7 +19,7 @@
     "postbuild": "node scripts/check-preview-size.mjs",
     "check:focus-styles": "node scripts/check-focus-styles.mjs",
     "test:content": "node --experimental-strip-types --test scripts/test-content.mjs",
-    "test:agent": "node --experimental-strip-types --test scripts/test-agent-transport.mjs scripts/test-agent-model-policy.mjs scripts/test-learning.mjs scripts/test-learning-progress.mjs scripts/test-learning-conversation.mjs",
+    "test:agent": "node --experimental-strip-types --test scripts/test-agent-transport.mjs scripts/test-agent-ui.mjs scripts/test-agent-model-policy.mjs scripts/test-learning.mjs scripts/test-learning-progress.mjs scripts/test-learning-conversation.mjs",
     "test:settings-layout": "node --test scripts/test-settings-layout.mjs",
     "test:editor": "node --test scripts/test-document-editor.mjs",
     "test:reader-layout": "node --test scripts/test-reader-layout.mjs",
@@ -53,6 +53,7 @@
     "@tiptap/pm": "3.34.0",
     "@tiptap/react": "3.34.0",
     "@tiptap/starter-kit": "3.34.0",
+    "ai": "7.1.20",
     "dompurify": "3.4.17",
     "exceljs": "4.4.0",
     "fast-formula-parser": "1.0.19",

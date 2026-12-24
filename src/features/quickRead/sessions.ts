@@ -1,8 +1,9 @@
+import type { TraceRun } from '../../shared/agent/progress.ts';
 import { createArticleDocument, type ArticleDocument } from './document.ts';
 import type { QuickReadScope } from '../../services/quickRead.ts';
 
-export interface ArticleTurn { id: string; input: string; state: 'running' | 'ready' | 'error' | 'stopped'; phase: string; scope?: QuickReadScope; detail?: string; analysis?: string; document?: ArticleDocument }
-export interface QuickReadSession { id: string; title: string; updatedAt: number; turns: ArticleTurn[]; selectedId?: string | null }
+export interface ArticleTurn { incomplete?:string; sourceTurnId?:string; activity?:TraceRun; id: string; input: string; state: 'running' | 'ready' | 'error' | 'stopped'; phase: string; scope?: QuickReadScope; detail?: string; steps?: string[]; warnings?:number[]; analysis?: string; document?: ArticleDocument }
+export interface QuickReadSession { deferred?:boolean; id: string; title: string; updatedAt: number; turns: ArticleTurn[]; selectedId?: string | null }
 export interface QuickReadStore { activeId: string | null; sessions: QuickReadSession[] }
 
 export function encodeSessions(store: QuickReadStore): string {
@@ -26,4 +27,15 @@ export function decodeSessions(raw: string | null): QuickReadStore {
     }) };
   });
   return { sessions, activeId: sessions.some(session => session.id === data.activeId) ? data.activeId : null };
+}
+
+// Only old diagnostic data is expendable. Preserve the input and generated files.
+export function trimReadingActivity(session:QuickReadSession):QuickReadSession{
+ if(session.turns.length<=12)return session;
+ const cutoff=session.turns.length-12;
+ return {...session,turns:session.turns.map((turn,i)=>{
+   if(i>=cutoff||turn.state==='running'||!(turn.activity||turn.steps||turn.incomplete))return turn;
+   const {activity,steps,warnings,incomplete,...history}=turn;
+   return history;
+ })};
 }

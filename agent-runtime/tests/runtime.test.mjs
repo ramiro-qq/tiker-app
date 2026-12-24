@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TikerChatModel } from "../src/models/tiker.mjs";
-import { runExplore } from "../src/graph/runtime.mjs";
+import { SceneRunner, HostModel } from "../src/sdk/runner.mjs";
+import { runExplore } from "../src/scenes/explore.mjs";
 import { createStore } from "../src/config/store.mjs";
 
 test("model retains native tool IDs and rejects malformed structured output", async () => {
-  const model = new TikerChatModel({
+  const model = new HostModel({
     modelId: "custom",
     host: async () => ({
       content: "",
@@ -17,10 +17,10 @@ test("model retains native tool IDs and rejects malformed structured output", as
       ],
     }),
   });
-  const answer = await model.invoke("research");
-  assert.equal(answer.tool_calls[0].id, "a");
+  const answer = await model.getResponse({ input: "research" });
+  assert.equal(answer.output[0].callId, "a");
   await assert.rejects(
-    new TikerChatModel({
+    new SceneRunner({
       modelId: "custom",
       host: async () => ({ content: "invalid" }),
     }).json("goal", {}, { parse: JSON.parse }),
@@ -224,7 +224,7 @@ test("skill disabled during a paused run blocks resume", async () => {
     /Skill unavailable/,
   );
 });
-test("runtime explicitly labels structured compatibility mode", async () => {
+test("runtime reports the actual goal, plan and completed tools", async () => {
   const roots = await setup();
   const events = [];
   await runExplore(
@@ -232,7 +232,7 @@ test("runtime explicitly labels structured compatibility mode", async () => {
     { host: fixture().host, progress: (e) => events.push(e) },
   );
   assert.ok(
-    events.some((e) => e.id === "execution_mode" && e.detail.includes("兼容")),
+    events.some((e) => e.label === "学习计划" && e.detail.includes("Redis")),
   );
 });
 test("links in user input are required sources and nav roots crawl readable children", async () => {
@@ -460,21 +460,19 @@ test("large original source sets are paged without dropping evidence or exceedin
     ).length > 1,
   );
 });
-test("standard LangChain structured output adapter validates typed values", async () => {
+test("SDK structured output adapter validates typed values", async () => {
   const { z } = await import("zod");
-  const model = new TikerChatModel({
+  const model = new SceneRunner({
     modelId: "m",
     host: async () => ({ content: '{"value":42}' }),
   });
   assert.deepEqual(
-    await model
-      .withStructuredOutput(z.object({ value: z.number() }))
-      .invoke("answer"),
+    await model.json("answer", {}, z.object({ value: z.number() })),
     { value: 42 },
   );
 });
 test("publication ack completes exactly the matching prepared turn", async () => {
-  const { acknowledgeRun } = await import("../src/graph/runtime.mjs");
+  const { acknowledgeRun } = await import("../src/scenes/explore.mjs");
   const roots = await setup();
   const result = await runExplore(
     { ...roots, ...input, turnId: "turn1" },
@@ -754,4 +752,583 @@ test("large final review pages pair only page claims with page original chunks",
     new Set(pages.flatMap((p) => p.claims.map((c) => c.claimId))).size,
     pages.length,
   );
+});
+
+test("SDK uses the chosen model for tool continuations and restricts source discovery", async () => {
+  const roots = await setup(),
+    f = fixture(),
+    events = [],
+    calls = [];
+  const host = async (method, p) => {
+    if (method === "host.search") {
+      assert.deepEqual(p.domains, ["redis.io"]);
+      return [
+        { url: "https://evilredis.io/" },
+        { url: "https://redis.io/docs/latest/" },
+      ];
+    }
+    if (method === "host.model") {
+      calls.push(p);
+      assert.equal(p.modelId, "custom");
+      if (p.tools) {
+        assert.equal(p.tools[0].function.name, "discover_sources");
+        if (!p.messages.some((m) => m.role === "tool"))
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "native-1",
+                name: "discover_sources",
+                args: { query: "Redis" },
+              },
+            ],
+          };
+        const last = p.messages.at(-1);
+        assert.equal(last.tool_call_id, "native-1");
+        assert.match(last.content, /redis.io/);
+        assert.doesNotMatch(last.content, /evilredis/);
+        return {
+          content: JSON.stringify({
+            actions: [
+              {
+                tool: "fetch_page",
+                input: { url: "https://redis.io/docs/latest/" },
+              },
+            ],
+            questions: ["键值"],
+            teachingPlan: {
+              objectives: [{ skill: "查询键值", check: "解释结果" }],
+              focus: "缓存",
+              difficulty: "过期",
+              sourceReason: "参考手册",
+              example: "购物车",
+              approach: "case",
+            },
+          }),
+        };
+      }
+    }
+    return f.host(method, p);
+  };
+  const result = await runExplore(
+    {
+      ...roots,
+      ...input,
+      learningProfile: { only: "redis.io", purpose: "项目实战" },
+    },
+    { host, progress: (e) => events.push(e) },
+  );
+  assert.equal(result.status, "ready");
+  assert.ok(
+    events.some((e) => e.label === "学习计划" && e.detail.includes("购物车")),
+  );
+  assert.ok(calls.some((c) => c.messages[1].content.includes("项目实战")));
+  assert.ok(
+    f.calls
+      .filter((c) => c.method === "host.fetch")
+      .every((c) => c.p.url.startsWith("https://redis.io/")),
+  );
+});
+test("blocked input URL pauses before sending any content to tools or models", async () => {
+  const f = fixture();
+  const result = await runExplore(
+    {
+      ...(await setup()),
+      ...input,
+      sourceUrls: ["https://blocked.org"],
+      learningProfile: { excluded: "blocked.org" },
+    },
+    { host: f.host },
+  );
+  assert.equal(result.status, "clarify");
+  assert.equal(f.calls.length, 0);
+});
+
+test("a new example reuses evidence without external requests and still receives final review", async () => {
+  const roots = await setup();
+  const first = await runExplore(
+    { ...roots, ...input, turnId: "first" },
+    { host: fixture().host },
+  );
+  const next = fixture();
+  const second = await runExplore(
+    {
+      ...roots,
+      ...input,
+      text: "换个例子",
+      turnId: "second",
+      previousFiles: first.files,
+    },
+    { host: next.host },
+  );
+  assert.equal(second.status, "ready");
+  assert.ok(next.calls.every((c) => c.method === "host.model"));
+  assert.ok(
+    next.calls.some(
+      (c) => JSON.parse(c.p.messages[1].content).stage === "final_review",
+    ),
+  );
+});
+
+test("a model without native tools falls back once and honors preferred and excluded sites", async () => {
+  const roots = await setup(),
+    f = fixture(),
+    calls = [];
+  const host = async (method, p) => {
+    calls.push([method, p]);
+    if (p.tools) throw Error("模型服务返回 HTTP 400");
+    if (method === "host.search")
+      return [
+        { url: "https://ads.redis.io/" },
+        { url: "https://redis.io/docs/latest/" },
+      ];
+    return f.host(method, p);
+  };
+  const result = await runExplore(
+    {
+      ...roots,
+      ...input,
+      learningProfile: { preferred: "redis.io", excluded: "ads.redis.io" },
+    },
+    { host },
+  );
+  assert.equal(result.status, "ready");
+  assert.equal(calls.filter(([, p]) => p.tools).length, 1);
+  assert.deepEqual(
+    calls.find(([method]) => method === "host.search")[1].domains,
+    ["redis.io"],
+  );
+  assert.ok(
+    calls
+      .filter(([method]) => method === "host.fetch")
+      .every(([, p]) => new URL(p.url).hostname === "redis.io" && p.scoped),
+  );
+});
+
+test("failed evidence group resumes on another model without rerunning completed groups", async () => {
+  const roots = await setup(),
+    f = fixture(),
+    seen = [];
+  const args = {
+    ...roots,
+    ...input,
+    turnId: "resume-test",
+    learningProfile: { prompt: "按案例讲解\n解释关键词" },
+  };
+  const host = async (method, p) => {
+    if (method === "host.model") {
+      const { stage, context } = JSON.parse(p.messages.at(-1).content);
+      assert.equal(p.stream, true);
+      assert.equal(context.learningProfile.prompt, args.learningProfile.prompt);
+      if (stage === "research")
+        return {
+          content: JSON.stringify({
+            actions: [],
+            questions: Array.from({ length: 9 }, (_, i) => "问题" + i),
+          }),
+        };
+      if (stage === "evidence") {
+        seen.push([p.modelId, context.questionGroup, context.questions.length]);
+        if (context.questionGroup === 2 && p.modelId === "custom")
+          throw Error("HTTP 401");
+      }
+      if (stage === "outline") throw Error("reached outline");
+    }
+    return f.host(method, p);
+  };
+  await assert.rejects(runExplore(args, { host }), /HTTP 401/);
+  await assert.rejects(
+    runExplore({ ...args, modelId: "other" }, { host }),
+    /reached outline/,
+  );
+  assert.deepEqual(seen, [
+    ["custom", 1, 4],
+    ["custom", 2, 4],
+    ["other", 2, 4],
+    ["other", 3, 1],
+  ]);
+});
+test("model retry waits only for transient failures and respects cancellation", async () => {
+  const { requestModel } = await import("../src/scenes/explore-requests.mjs");
+  const c = new AbortController(),
+    waits = [];
+  let calls = 0;
+  const request = () =>
+    requestModel(
+      async () => {
+        if (++calls < 3) throw Error("HTTP 503");
+        return "ok";
+      },
+      c.signal,
+      () => {},
+      (ms) => waits.push(ms),
+    );
+  assert.equal(await request(), "ok");
+  assert.deepEqual(waits, [5000, 10000]);
+  c.abort();
+  await assert.rejects(request(), /abort/i);
+  assert.equal(calls, 3);
+});
+test("many questions and long papers retain every chunk without a cartesian product", async () => {
+  const { evidenceJobs } = await import("../src/scenes/explore-requests.mjs");
+  const pages = Array.from({ length: 6 }, (_, i) => [
+    { text: "正文".repeat(3000) + i },
+  ]);
+  const groups = Array.from({ length: 5 }, (_, i) => ["问题" + i]);
+  const jobs = evidenceJobs(pages, groups);
+  assert.ok(jobs.length <= pages.length + groups.length);
+  assert.deepEqual(
+    new Set(jobs.flatMap((j) => j.chunks)),
+    new Set(pages.flat()),
+  );
+  assert.deepEqual(
+    new Set(jobs.flatMap((j) => j.questions)),
+    new Set(groups.flat()),
+  );
+});
+
+test("provider context rejection compacts history without changing source evidence", async () => {
+  const original = {
+    previousMaterial: [{ markdown: "原".repeat(5000) }],
+    chunks: [{ chunkId: "c", text: "证据" }],
+  };
+  const calls = [];
+  const model = new SceneRunner({
+    modelId: "custom",
+    host: async (_, p) => {
+      calls.push(JSON.parse(p.messages.at(-1).content).context);
+      if (calls.length === 1) throw Error("模型上下文超过传输预算");
+      return { content: "{}" };
+    },
+  });
+  await model.json("review", original);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].previousMaterial[0].markdown.length < 900);
+  assert.deepEqual(calls[1].chunks, original.chunks);
+  assert.equal(original.previousMaterial[0].markdown.length, 5000);
+});
+
+test("evidence overflow splits questions, completes all children and reaches outline", async () => {
+  const roots = await setup(),
+    f = fixture(),
+    seen = [];
+  const host = async (method, p) => {
+    if (method === "host.model") {
+      const { stage, context } = JSON.parse(p.messages.at(-1).content);
+      if (stage === "research")
+        return {
+          content: JSON.stringify({
+            actions: [],
+            questions: ["a", "b", "c", "d"],
+          }),
+        };
+      if (stage === "evidence") {
+        seen.push(context.questions);
+        if (context.questions.length > 2) throw Error("模型输出超过传输预算");
+      }
+      if (stage === "outline") throw Error("reached outline");
+    }
+    return f.host(method, p);
+  };
+  await assert.rejects(
+    runExplore({ ...roots, ...input }, { host }),
+    /reached outline/,
+  );
+  assert.deepEqual(seen, [
+    ["a", "b", "c", "d"],
+    ["a", "b"],
+    ["c", "d"],
+  ]);
+});
+
+test("unrecoverable capacity errors allow independent work but never publish partial results", async () => {
+  const { inPairs, capacityError } =
+    await import("../src/scenes/explore-requests.mjs");
+  const done = [];
+  await assert.rejects(
+    inPairs(
+      [1, 2, 3],
+      async (n) => {
+        if (n === 1) throw Error("模型上下文超过传输预算");
+        done.push(n);
+      },
+      capacityError,
+    ),
+    /传输预算/,
+  );
+  assert.deepEqual(done, [2, 3]);
+});
+
+test("resuming evidence can discover sources after a gap without replaying completed checks", async () => {
+  const roots = await setup(),
+    f = fixture();
+  const args = {
+    ...roots,
+    ...input,
+    turnId: "resume-search",
+    learningProfile: { only: "redis.io" },
+  };
+  let checks = 0,
+    searches = 0,
+    resume = false;
+  const host = async (method, p) => {
+    if (method === "host.search" && resume) searches++;
+    if (method === "host.model") {
+      if (p.tools) {
+        if (!checks)
+          return {
+            content: JSON.stringify({
+              actions: [
+                {
+                  tool: "fetch_page",
+                  input: { url: "https://redis.io/docs/latest/" },
+                },
+              ],
+              questions: ["redis"],
+            }),
+          };
+        if (!resume) throw Error("interrupted research");
+        if (p.messages.some((m) => m.role === "tool"))
+          throw Error("search completed");
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "resume",
+              name: "discover_sources",
+              args: { query: "Redis" },
+            },
+          ],
+        };
+      }
+      if (JSON.parse(p.messages.at(-1).content).stage === "evidence") {
+        checks++;
+        const r = await f.host(method, p);
+        return {
+          content: JSON.stringify({
+            ...JSON.parse(r.content),
+            gaps: ["need sources"],
+          }),
+        };
+      }
+    }
+    return f.host(method, p);
+  };
+  await assert.rejects(runExplore(args, { host }), /interrupted research/);
+  resume = true;
+  await assert.rejects(runExplore(args, { host }), /search completed/);
+  assert.equal(searches, 1);
+  assert.equal(checks, 1);
+});
+
+test("study document plans and writes in two calls, keeps real citations and resumes without repeating work", async () => {
+  const roots = await setup(),
+    f = fixture(),
+    stages = [],
+    events = [];
+  const args = {
+    ...roots,
+    ...input,
+    output: "study_document",
+    turnId: "doc",
+    learningProfile: { only: "redis.io" },
+  };
+  let fail = true;
+  const host = async (method, p) => {
+    if (method !== "host.model") return f.host(method, p);
+    const { stage, context } = JSON.parse(p.messages.at(-1).content);
+    stages.push(stage);
+    if (stage === "study_plan")
+      return {
+        content: JSON.stringify({
+          title: "Redis 学习",
+          sections: ["缓存机制", "实践"],
+          queries: ["Redis", "Redis cache"],
+          tagId: "database.redis",
+        }),
+      };
+    assert.equal(stage, "study_write");
+    if (fail) throw Error("HTTP 401");
+    assert.match(context.passages[0].text, /Redis/);
+    return {
+      content: JSON.stringify({
+        sections: context.topics.map((t) => ({
+          markdown:
+            t +
+            " Redis stores keys and values. Cache expiration removes expired keys.",
+          refs: [1],
+        })),
+      }),
+    };
+  };
+  await assert.rejects(runExplore(args, { host }), /401/);
+  fail = false;
+  const result = await runExplore(args, {
+    host,
+    progress: (e) => events.push(e),
+  });
+  assert.equal(result.status, "ready");
+  assert.deepEqual(stages, ["study_plan", "study_write", "study_write"]);
+  assert.equal(f.calls.filter((c) => c.method === "host.fetch").length, 1);
+  assert.match(result.files[0].markdown, /https:\/\/redis.io/);
+  assert.ok(events.some((e) => e.id === "study:write" && e.state === "done"));
+  assert.equal((await runExplore(args, { host })).runId, result.runId);
+  assert.equal(stages.length, 3);
+});
+
+test("study document pauses before writing when no readable source is available", async () => {
+  const f = fixture({ empty: true });
+  const roots = await setup();
+  const result = await runExplore(
+    { ...roots, ...input, output: "study_document" },
+    {
+      host: async (method, p) => {
+        if (method !== "host.model") return f.host(method, p);
+        assert.equal(JSON.parse(p.messages.at(-1).content).stage, "study_plan");
+        return {
+          content: JSON.stringify({
+            title: "缓存",
+            sections: ["学习缓存"],
+            queries: ["Redis"],
+          }),
+        };
+      },
+    },
+  );
+  assert.equal(result.status, "needs_sources");
+  assert.deepEqual(result.files, []);
+});
+
+test("study document uses only supplied pages, splits a big batch, and keeps the final chapter", async () => {
+  const f = fixture(),
+    roots = await setup(),
+    topics = ["概念", "实践", "比较", "自测"],
+    events = [];
+  let overflow = true;
+  const result = await runExplore(
+    {
+      ...roots,
+      ...input,
+      output: "study_document",
+      sourceUrls: ["https://redis.io/docs/latest/"],
+    },
+    {
+      progress: (e) => events.push(e),
+      host: async (method, p) => {
+        if (method !== "host.model") return f.host(method, p);
+        const { stage, context } = JSON.parse(p.messages.at(-1).content);
+        if (stage === "study_plan")
+          return {
+            content: JSON.stringify({
+              title: "缓存",
+              sections: topics,
+              queries: [],
+            }),
+          };
+        if (overflow) {
+          overflow = false;
+          throw Error("模型上下文超过传输预算");
+        }
+        return {
+          content: JSON.stringify({
+            sections: context.topics.map((title) => ({
+              markdown:
+                title +
+                " Redis stores keys and values. Cache expiration removes expired keys.",
+              refs: [1],
+            })),
+          }),
+        };
+      },
+    },
+  );
+  assert.equal(result.status, "ready");
+  for (const topic of topics)
+    assert.ok(result.files[0].markdown.includes("## " + topic));
+  assert.ok(!f.calls.some((c) => c.method === "host.search"));
+  assert.ok(events.every((e) => e.id.startsWith("study:")));
+});
+
+test("stalled writing splits immediately and keeps completed sections", async () => {
+  const roots = await setup(),
+    f = fixture(),
+    batches = [];
+  const result = await runExplore(
+    {
+      ...roots,
+      ...input,
+      output: "study_document",
+      sourceUrls: ["https://redis.io/docs/latest/"],
+    },
+    {
+      host: async (method, p) => {
+        if (method !== "host.model") return f.host(method, p);
+        const { stage, context } = JSON.parse(p.messages.at(-1).content);
+        if (stage === "study_plan") {
+          assert.equal(p.writingBatch, undefined);
+          return {
+            content: JSON.stringify({
+              title: "Redis",
+              sections: ["基础", "用法", "案例", "练习", "答案"],
+              queries: [],
+            }),
+          };
+        }
+        batches.push(p.writingBatch);
+        if (context.topics.length === 2) throw Error("模型输出停滞（180 秒）");
+        return {
+          content: JSON.stringify({
+            sections: context.topics.map((topic) => ({
+              markdown: topic + " Redis stores keys and values.",
+              refs: [1],
+            })),
+          }),
+        };
+      },
+    },
+  );
+  assert.deepEqual(batches, [
+    "第 1–3 节 / 共 5 节",
+    "第 4–5 节 / 共 5 节",
+    "第 4 节 / 共 5 节",
+    "第 5 节 / 共 5 节",
+  ]);
+  assert.equal(result.status, "ready");
+});
+
+test("single short section stalls only once before compact retry even when passages are unchanged", async () => {
+  const roots = await setup(),
+    f = fixture();
+  let writes = 0;
+  const result = await runExplore(
+    {
+      ...roots,
+      ...input,
+      output: "study_document",
+      sourceUrls: ["https://redis.io/docs/latest/"],
+    },
+    {
+      host: async (method, p) => {
+        if (method !== "host.model") return f.host(method, p);
+        if (!p.writingBatch)
+          return {
+            content: JSON.stringify({
+              title: "缓存",
+              sections: ["基础"],
+              queries: [],
+            }),
+          };
+        if (++writes === 1) throw Error("模型首包超时（180 秒）");
+        return {
+          content: JSON.stringify({
+            sections: [
+              { markdown: "Redis stores keys and values.", refs: [1] },
+            ],
+          }),
+        };
+      },
+    },
+  );
+  assert.equal(result.status, "ready");
+  assert.equal(writes, 2);
 });

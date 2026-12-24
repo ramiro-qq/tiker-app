@@ -1,5 +1,6 @@
 import {
   mkdir,
+  rmdir,
   readFile,
   rename,
   open,
@@ -44,13 +45,22 @@ function processAlive(pid) {
     return error.code !== "ESRCH";
   }
 }
+const orphanGraceMs = 30_000;
 async function recoverLock(lock) {
   const marker = lock + ".recovery";
   try {
     await mkdir(marker);
   } catch (error) {
-    if (error.code === "EEXIST") return;
-    throw error;
+    if (error.code !== "EEXIST") throw error;
+    // A crash can leave the recovery guard itself behind. Only retire an
+    // old, empty guard. Retry through mkdir before inspecting the main lock.
+    try {
+      if (Date.now() - (await lstat(marker)).mtimeMs > orphanGraceMs)
+        await rmdir(marker);
+    } catch (race) {
+      if (race.code !== "ENOENT") throw race;
+    }
+    return;
   }
   try {
     let abandoned = false;
@@ -63,7 +73,7 @@ async function recoverLock(lock) {
     } catch (error) {
       if (error.code === "ENOENT") {
         try {
-          abandoned = Date.now() - (await lstat(lock)).mtimeMs > 30000;
+          abandoned = Date.now() - (await lstat(lock)).mtimeMs > orphanGraceMs;
         } catch {}
       } else throw error;
     }
@@ -90,7 +100,7 @@ export async function locked(roots, fn) {
           await recoverLock(lock);
           if (Date.now() - start > 10000)
             throw new Error(
-              "Configuration is locked by another process; retry after it finishes",
+              "探知配置被占用，等待 10 秒后仍无法读取。请稍后重试，若持续出现，请关闭其他使用此资料库的应用实例。",
             );
           await new Promise((resolve) => setTimeout(resolve, 15));
         }

@@ -2,7 +2,7 @@
 use super::{
     contracts::Source,
     policy::*,
-    research::{body_text, fetch, page_title, public_url},
+    research::{body_text, fetch_scoped, page_title, public_url},
 };
 use base64::Engine;
 use scraper::{Html, Selector};
@@ -119,10 +119,46 @@ fn collect_site_links(
 fn site_links(html: &str, base: &str) -> (Vec<String>, bool) {
     let document = Html::parse_document(html);
     let selector = Selector::parse("a[href]").unwrap();
+    let ignore = Selector::parse("[hidden],[aria-hidden=true],.related,.related-posts,.recommendations,.comments,.cookie-banner,.advertisement,.ads,.social-share,.breadcrumb,.breadcrumbs,form").unwrap();
     collect_site_links(
         base,
         document
             .select(&selector)
+            .filter(|anchor| {
+                if anchor
+                    .ancestors()
+                    .filter_map(scraper::ElementRef::wrap)
+                    .any(|el| ignore.matches(&el))
+                {
+                    return false;
+                }
+                let mut directory = false;
+                for el in anchor
+                    .ancestors()
+                    .filter_map(|node| node.value().as_element())
+                {
+                    match el.name() {
+                        "header" | "footer" => return false,
+                        "nav" | "aside" if !directory => {
+                            let label = el.attr("aria-label").unwrap_or_default().to_lowercase();
+                            directory = [
+                                "文档目录",
+                                "章节",
+                                "table of contents",
+                                "documentation",
+                                "docs",
+                            ]
+                            .iter()
+                            .any(|name| label.contains(name));
+                            if !directory {
+                                return false;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                true
+            })
             .filter_map(|anchor| anchor.value().attr("href")),
     )
 }
@@ -450,6 +486,18 @@ pub(crate) fn page_from_text(text: &str, url: &str, title: &str, query: &str) ->
 
 fn readable_body(html: &str) -> String {
     use dom_smoothie::{Config, Readability, TextMode};
+    let mut document = Html::parse_document(html);
+    let noise = Selector::parse("script,style,noscript,nav,footer,form,iframe,[hidden],[aria-hidden=true],[role=navigation],[role=banner],[role=contentinfo],.sidebar,.breadcrumb,.breadcrumbs,.cookie-banner,.advertisement,.ads,.related,.related-posts,.recommendations,.comments,.social-share,.pagination,.toc,.table-of-contents,.edit-page-link").unwrap();
+    let remove: Vec<_> = document.select(&noise).map(|el| el.id()).collect();
+    for id in remove {
+        document.tree.get_mut(id).unwrap().detach();
+    }
+    let main = Selector::parse("article,main,[role=main],.markdown-body,.theme-doc-markdown,.vp-doc,.md-content,.article-content,.post-content").unwrap();
+    let region = document
+        .select(&main)
+        .max_by_key(|el| el.text().map(str::len).sum::<usize>());
+    let cleaned = region.map_or_else(|| document.html(), |el| el.html());
+    let html = cleaned.as_str();
     let config = Config {
         text_mode: TextMode::Markdown,
         strict_visibility: true,
@@ -462,7 +510,22 @@ fn readable_body(html: &str) -> String {
     {
         return article.text_content.trim().to_owned();
     }
-    body_text(html)
+    if region.is_some() {
+        body_text(html)
+    } else {
+        let blocks = Selector::parse("h1,h2,h3,h4,p,pre,li,blockquote,tr").unwrap();
+        document
+            .select(&blocks)
+            .filter(|el| {
+                !el.ancestors()
+                    .filter_map(scraper::ElementRef::wrap)
+                    .any(|parent| blocks.matches(&parent))
+            })
+            .map(|el| el.text().collect::<String>())
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
 }
 
 fn parse_page(text: &str, url: &str, title: &str, query: &str, mode: ReadMode) -> Page {
@@ -621,27 +684,82 @@ pub(crate) async fn read_page(
     input: &str,
     query: &str,
 ) -> Result<Page, String> {
-    read_with(client, input, query, ReadMode::Research).await
+    read_with(client, input, query, ReadMode::Research, false).await
 }
 
 pub(crate) async fn read_article(client: &reqwest::Client, input: &str) -> Result<Page, String> {
-    read_with(client, input, "", ReadMode::Article).await
+    read_with(client, input, "", ReadMode::Article, false).await
 }
 
 pub(crate) async fn read_site_page(client: &reqwest::Client, input: &str) -> Result<Page, String> {
-    read_with(client, input, "", ReadMode::Site).await
+    read_with(client, input, "", ReadMode::Site, false).await
 }
 
+pub(crate) async fn read_restricted_page(
+    client: &reqwest::Client,
+    input: &str,
+    query: &str,
+) -> Result<Page, String> {
+    read_with(client, input, query, ReadMode::Research, true).await
+}
+
+fn arxiv_id(url: &reqwest::Url) -> Option<&str> {
+    if url.host_str() != Some("arxiv.org") {
+        return None;
+    }
+    let id = url
+        .path()
+        .strip_prefix("/pdf/")
+        .or_else(|| url.path().strip_prefix("/abs/"))?
+        .trim_end_matches(".pdf");
+    let base = id.split_once('v').map_or(id, |(base, _)| base);
+    let (date, num) = base.split_once('.')?;
+    (date.len() == 4
+        && (4..=5).contains(&num.len())
+        && date.bytes().chain(num.bytes()).all(|c| c.is_ascii_digit())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_digit() || c == b'.' || c == b'v'))
+    .then_some(id)
+}
 async fn read_with(
     client: &reqwest::Client,
     input: &str,
     query: &str,
     mode: ReadMode,
+    restricted: bool,
 ) -> Result<Page, String> {
     let url = public_url(input)?;
+    let fetch = |url| fetch_scoped(client, url, restricted || mode != ReadMode::Research);
+    if let Some(id) = arxiv_id(&url) {
+        for format in ["html", "pdf", "abs"] {
+            let mut candidate = url.clone();
+            candidate.set_path(&format!("/{format}/{id}"));
+            if let Ok((body, resolved)) = fetch(candidate).await {
+                let mut page = parse_page(&body, resolved.as_str(), input, query, mode);
+                if format == "abs" || resolved.path().starts_with("/abs/") {
+                    if mode != ReadMode::Research {
+                        return Err("论文仅摘要可读，请提供完整原文".into());
+                    }
+                    page.notice = Some("论文仅摘要可读，不能作为完整证据".into());
+                    return Ok(page);
+                }
+                if page.body.len() > 500
+                    && !page.truncated
+                    && page.notice.is_none()
+                    && (format == "pdf"
+                        || body.contains("ltx_document")
+                        || body.contains("ltx_section"))
+                {
+                    return Ok(page);
+                }
+            }
+        }
+        return Err("无法获取论文完整正文".into());
+    }
     let mut api_error = None;
-    if let Some(api) = github_api_url(&url) {
-        match fetch(client, api)
+    if let Some(api) = github_api_url(&url).filter(|_| !restricted) {
+        match fetch(api)
             .await
             .and_then(|(body, _)| {
                 serde_json::from_str::<Value>(&body).map_err(|_| "GitHub 返回的目录数据无效".into())
@@ -659,7 +777,7 @@ async fn read_with(
                         url.path().trim_matches('/')
                     ))
                     .map_err(|_| "GitHub 仓库链接无效")?;
-                    if let Ok((body, _)) = fetch(client, api).await
+                    if let Ok((body, _)) = fetch(api).await
                         && let Ok(value) = serde_json::from_str::<Value>(&body)
                         && let Ok(directory) = parse_github(&value, input, query, mode)
                     {
@@ -673,7 +791,7 @@ async fn read_with(
             Err(error) => api_error = Some(error),
         }
     }
-    let (body, resolved) = fetch(client, url).await.map_err(|error| match api_error {
+    let (body, resolved) = fetch(url).await.map_err(|error| match api_error {
         Some(api) => format!("GitHub 正文接口：{api}；网页读取：{error}"),
         None => error,
     })?;
@@ -684,9 +802,95 @@ async fn read_with(
 mod tests {
     use super::*;
     #[test]
+    fn paper_candidates_preserve_versions() {
+        for path in ["pdf/2210.03629v2.pdf", "abs/2210.03629v2"] {
+            assert_eq!(
+                arxiv_id(&public_url(&format!("https://arxiv.org/{path}")).unwrap()),
+                Some("2210.03629v2")
+            );
+        }
+        assert_eq!(
+            arxiv_id(&public_url("https://example.org/pdf/2210.03629").unwrap()),
+            None
+        );
+    }
+    #[test]
+    fn filters_boilerplate_inside_documentation() {
+        let html = format!(
+            "<main><div class='related'><a href='/promo'>广告推荐</a>{}</div><h2>安装</h2><p>{}</p><pre><code>cargo run</code></pre><table><tr><th>参数</th></tr><tr><td>port</td></tr></table></main>",
+            "广告推荐".repeat(80),
+            "按步骤安装并配置运行环境。".repeat(20)
+        );
+        let page = site_page_from_text(&html, "https://example.org/");
+        assert!(page.body.contains("cargo run") && page.body.contains("port"));
+        assert!(!page.body.contains("广告推荐"));
+        assert!(page.all_links.is_empty());
+    }
+
+    // 真实站点对比验证：设置 QUICKREAD_FIXTURE_DIR 指向存放 .html 样本的目录后运行。
+    #[test]
+    fn real_page_extraction_comparison() {
+        let Ok(dir) = std::env::var("QUICKREAD_FIXTURE_DIR") else {
+            return;
+        };
+        let key_terms = [("rust-book", "ownership"), ("react-docs", "props")];
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "html") {
+                continue;
+            }
+            let html = std::fs::read_to_string(&path).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().to_lowercase();
+            let url = format!(
+                "https://example.org/{}",
+                path.file_name().unwrap().to_string_lossy()
+            );
+            let old = body_text(&html);
+            let new = site_page_from_text(&html, &url);
+            let (old_n, new_n) = (old.trim().chars().count(), new.body.trim().chars().count());
+            println!(
+                "{name}: 旧路径 {old_n} 字符 → 新路径 {new_n} 字符（{:.0}%）",
+                new_n as f64 / old_n.max(1) as f64 * 100.0
+            );
+            println!(
+                "  旧路径含样板: Copyright={} Previous={}",
+                old.contains("Copyright"),
+                old.contains("Previous")
+            );
+            println!(
+                "  新路径含样板: Copyright={} Previous={}",
+                new.body.contains("Copyright"),
+                new.body.contains("Previous")
+            );
+            println!(
+                "  旧正文开头: {}",
+                old.trim().chars().take(120).collect::<String>()
+            );
+            println!(
+                "  新正文开头: {}",
+                new.body.trim().chars().take(120).collect::<String>()
+            );
+            assert!(new_n > 200, "正文不应被清空");
+            assert!(
+                !new.body.contains("Copyright") && !new.body.contains("Previous"),
+                "样板噪音应被剔除"
+            );
+            let term = key_terms
+                .iter()
+                .find(|(id, _)| name.starts_with(id))
+                .map(|(_, t)| *t)
+                .unwrap_or("the");
+            assert!(
+                new.body.to_lowercase().contains(term),
+                "关键正文词 {term} 应保留"
+            );
+        }
+    }
+
+    #[test]
     fn readability_keeps_article_structure_and_discovers_navigation_separately() {
         let html = format!(
-            "<body><nav><a href='/next'>导航噪声</a></nav><article><h2>配置步骤</h2><p>{}</p><pre><code>cargo run</code></pre></article><footer>页脚噪声</footer></body>",
+            "<body><nav aria-label='文档目录'><a href='/next'>导航噪声</a></nav><article><h2>配置步骤</h2><p>{}</p><pre><code>cargo run</code></pre></article><footer>页脚噪声</footer></body>",
             "本节介绍如何配置本地开发环境，以及验证运行结果。".repeat(30)
         );
         let page = site_page_from_text(&html, "https://example.org/");
@@ -815,13 +1019,16 @@ mod tests {
     #[test]
     fn site_links_keep_navigation_targets_and_remove_noise() {
         let html = r#"<html><body>
-            <nav>
+            <header><a href="/about">关于</a></header>
+            <nav><a href="/news">新闻</a></nav>
+            <footer><a href="/privacy">隐私</a></footer>
+            <aside><nav aria-label="文档目录">
                 <a href="alpha#intro">Alpha</a>
                 <a href="/guide/alpha/">Alpha again</a>
                 <a href="/login">登录</a>
                 <a href="/logo.png">Logo</a>
                 <a href="mailto:hi@example.com">Email</a>
-            </nav>
+            </nav></aside>
             <main><a href="../api/beta?utm_source=test">Beta</a></main>
         </body></html>"#;
         let (links, limited) = site_links(html, "https://docs.example.com/guide/");
@@ -892,5 +1099,27 @@ mod live_tests {
                 "a restricted preview must not become teaching evidence"
             );
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires public fixtures from scripts/agentql-probe.mjs"]
+fn agentql_baseline() {
+    let dir = std::path::PathBuf::from(std::env::var_os("AGENTQL_FIXTURES").unwrap());
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "html") {
+            continue;
+        }
+        let html = std::fs::read_to_string(&path).unwrap();
+        let url = std::fs::read_to_string(path.with_extension("url")).unwrap();
+        let site = site_page_from_text(&html, &url);
+        let research = page_from_text(&html, &url, "", "");
+        let result = serde_json::json!({
+            "quick": site.body, "navigation": site.all_links,
+            "research": research.body, "links": research.links
+        });
+        std::fs::write(path.with_extension("json"), result.to_string()).unwrap();
     }
 }

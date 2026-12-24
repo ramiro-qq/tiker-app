@@ -1,0 +1,193 @@
+.agent-progress {
+  margin-bottom: 10px;
+}
+.agent-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.agent-status .tz-trace-toggle {
+  flex: 0 1 auto;
+  width: fit-content;
+  min-width: 0;
+  padding: 6px 4px;
+  line-height: 1.55;
+}
+.agent-status .tz-trace-heading {
+  overflow-wrap: anywhere;
+  flex: 0 1 auto;
+}
+.agent-status .tz-trace-time {
+  gap: 6px;
+}
+.agent-status[data-state="done"] .tz-trace-toggle > svg:first-child,
+.agent-status .tz-spin {
+  color: var(--blue);
+}
+.agent-issues,
+.agent-show-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 5px;
+  background: var(--tz-soft);
+  font-size: var(--tz-font-meta);
+  padding: 5px 8px;
+  color: var(--ink-2);
+}
+.agent-issues:is(:hover, :focus-visible, [aria-pressed="true"]),
+.agent-show-all:is(:hover, :focus-visible) {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.agent-show-all {
+  margin-bottom: 12px;
+}
+.agent-current {
+  margin: 2px 0 0 calc(4px + var(--activity-axis) + var(--activity-gap));
+  color: var(--muted);
+  font-size: var(--tz-font-meta);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.agent-progress .tz-trace-content {
+  padding: 12px 4px 0;
+  max-height: 42vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.agent-progress .tz-trace-steps details {
+  min-width: 0;
+  flex: 1;
+}
+.agent-progress .tz-trace-steps details[open] > summary {
+  margin-bottom: 8px;
+}
+.agent-progress .tz-trace-steps li[data-state="warning"] .tz-trace-marker {
+  color: var(--ink-2);
+}
+.agent-progress .tz-trace-steps li[data-state="error"] .tz-trace-marker {
+  color: var(--bad);
+}
+.agent-progress .tz-trace-steps li {
+  padding-bottom: 12px;
+}
+.agent-progress .tz-trace-steps p {
+  font-size: var(--tz-font-meta);
+}
+.agent-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  margin: 6px 0;
+  border-radius: 5px;
+  font-size: var(--tz-font-meta);
+  background: transparent;
+  color: var(--muted);
+}
+.agent-copy:is(:hover, :focus-visible) {
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+.agent-goal {
+  margin: 2px 0 10px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.agent-plan {
+  margin: 0 0 5px;
+}
+.agent-plan button,
+.agent-diagnostics summary,
+.agent-recent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  color: var(--ink-2);
+  background: transparent;
+  font-size: var(--tz-font-meta);
+  padding: 5px 4px;
+  line-height: 1.6;
+  border-radius: 5px;
+}
+.agent-plan button[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.agent-plan button:is(:hover, :focus-visible),
+.agent-diagnostics summary:is(:hover, :focus-visible) {
+  background: var(--tz-soft);
+  color: var(--blue);
+}
+.agent-plan ol {
+  margin: 6px 0 12px 11px;
+  padding: 4px 12px 4px 32px;
+  border-left: 2px solid var(--line);
+  line-height: 1.8;
+  max-height: 32vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.agent-plan li + li {
+  margin-top: 6px;
+}
+.agent-plan li::marker {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.agent-plan small {
+  margin-right: 5px;
+  color: var(--muted);
+}
+.agent-recent {
+  color: var(--muted);
+}
+.agent-recent svg {
+  color: var(--accent);
+}
+.agent-status:not([data-state="running"]) .tz-trace-toggle {
+  font-size: var(--tz-font-meta);
+  color: var(--ink-2);
+}
+.agent-status .tz-trace-time span + span::before {
+  content: "·";
+  margin-right: 6px;
+}
+.agent-diagnostics summary {
+  display: list-item;
+  cursor: pointer;
+}
+.agent-diagnostics[open] summary {
+  margin-bottom: 10px;
+}
+.agent-progress .tz-trace-steps > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 22px;
+  bottom: 0;
+  left: calc(var(--activity-axis) / 2 - 1px);
+  width: 2px;
+  background: var(--line);
+  pointer-events: none;
+}
+.agent-progress .tz-trace-steps > li:has(> details) {
+  padding-left: calc(var(--activity-axis) + var(--activity-gap));
+}
+
+.agent-status .tz-trace-toggle > svg:first-child,
+.agent-plan button > svg:first-child,
+.agent-recent > svg {
+  flex: 0 0 var(--activity-axis);
+  width: var(--activity-axis);
+  height: var(--activity-axis);
+}
+.agent-plan button,
+.agent-recent {
+  gap: var(--activity-gap);
+}

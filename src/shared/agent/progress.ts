@@ -1,8 +1,8 @@
 export type StepState = 'running' | 'done' | 'warning' | 'error' | 'stopped';
-export interface ProgressEvent { id: string; label: string; detail: string; state: StepState; kind?: 'material' | 'response'; material?: {name:string;title:string;markdown:string}; response?: string; }
+export interface ProgressEvent { id: string; label: string; detail: string; state: StepState; kind?: 'material' | 'response' | 'thinking'; material?: {name:string;title:string;markdown:string}; response?: string; }
 export interface TraceStep extends ProgressEvent { startedAt: number; updatedAt: number; }
 export interface TraceRun {
-  id: string; anchorId: string; summaryMessageId?: string; startedAt: number; endedAt?: number;
+  id: string; anchorId: string; completionLabel?: string; summaryMessageId?: string; startedAt: number; endedAt?: number;
   state: 'running' | 'done' | 'stopped' | 'error'; steps: TraceStep[];
 }
 export function createTrace(id: string, anchorId: string, now = Date.now()): TraceRun {

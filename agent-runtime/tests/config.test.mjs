@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   mkdtemp,
+  utimes,
   mkdir,
   writeFile,
   readFile,
@@ -377,4 +378,16 @@ test("memory edits reject unparsed prose and support revision-safe individual ma
   assert.equal(disabled.memory.entries[0].status, "disabled");
   const deleted = await store.dispatch("memory.delete", { id, expectedRevision: disabled.memory.revision });
   assert.equal(deleted.memory.entries.length, 0);
+});
+test("snapshot recovers after interrupted owner write and recovery", async (t) => {
+  const { root, store } = await fixture(t);
+  const lock = join(root, "library/.tiker/explore/.config.lock");
+  await mkdir(lock, { recursive: true });
+  await writeFile(join(lock, "owner.json.partial.tmp"), '{"pid":7058}');
+  await mkdir(lock + ".recovery");
+  const old = new Date(Date.now() - 60000);
+  for (const path of [lock, lock + ".recovery"]) await utimes(path, old, old);
+  assert.equal((await store.getSnapshot()).workflow.revision, 0);
+  for (const path of [lock, lock + ".recovery"])
+    await assert.rejects(readFile(path), { code: "ENOENT" });
 });

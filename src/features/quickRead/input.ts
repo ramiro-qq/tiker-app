@@ -13,7 +13,7 @@ export function validateArticleInput(input: string, scope: QuickReadScope = 'pag
   if (!text) return '请输入文章链接或粘贴文章内容。';
   const isUrl = /^[a-z][a-z\d+.-]*:\/\/\S*$/i.test(text);
   if (scope === 'site') {
-    if (!isUrl) return '「整个网站」模式需要粘贴一个网站链接。';
+    if (!isUrl) return '「整站快读」模式需要粘贴一个网站链接。';
     return urlIssue(text);
   }
   if ([...text].length > 80000) return '文章超过 80,000 字，请分段提交。';

@@ -186,6 +186,7 @@ pub fn learning_archive(
     title: String,
     folders: Vec<String>,
     markdown: String,
+    expected_library_id: Option<String>,
 ) -> Result<String, String> {
     let state = app.state::<LearningState>();
     let _guard = state.0.lock().map_err(|_| "归档服务不可用")?;
@@ -194,6 +195,11 @@ pub fn learning_archive(
         .workspace
         .current_path
         .ok_or("请先在设置中选择资料库目录")?;
+    if let Some(expected) = expected_library_id {
+        if crate::conversations::library_id(&Path::new(&root).join(".tiker"))? != expected {
+            return Err("资料库已切换，已停止保存学习文档。".into());
+        }
+    }
     archive_at(
         Path::new(&root),
         &id,

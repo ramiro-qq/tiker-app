@@ -15,3 +15,6 @@ pub(crate) mod pages;
 
 pub(crate) mod illustrations;
 mod illustration_backend;
+
+pub(crate) mod sidecar;
+pub(crate) mod protocol;

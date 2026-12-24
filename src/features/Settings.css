@@ -60,8 +60,8 @@
 .st-model-form{gap:16px;margin-top:16px}
 .st-model-form fieldset{gap:12px;min-width:0;border:0;margin:0;padding:0}
 .st-model-form label{gap:5px}
-.st-model-form input,.st-model-form select{width:100%;min-height:38px;padding:6px 12px;line-height:22px;border:1px solid var(--border);border-radius:6px;background:var(--bg)}
-.st-model-form :is(input,select):focus{border-color:var(--accent)}
+.st-model-form input,.st-model-form select,.st-model-form textarea{width:100%;min-height:38px;padding:6px 12px;line-height:22px;border:1px solid var(--border);border-radius:6px;background:var(--bg)}
+.st-model-form :is(input,select,textarea):focus{border-color:var(--accent)}
 .st-navigation button:is(:hover,:focus-visible),.st-button:not(.st-primary):is(:hover,:focus-visible),.st-options button[aria-checked=false]:is(:hover,:focus-visible),.st-model-icon:is(:hover,:focus-visible),.st-set-default:is(:hover,:focus-visible),.st-close:is(:hover,:focus-visible){background:var(--accent-soft);color:var(--accent)}
 .st-notice{position:fixed;bottom:24px;left:calc(50% + 36px);transform:translateX(-50%);z-index:90;max-width:calc(100vw - 120px);padding:10px 18px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--ink);font:var(--font-description)/var(--line-height-ui) var(--font-family-ui)}
 @media(max-width:800px){.st-canvas{grid-template-columns:130px minmax(0,1fr)}.st-scroll{padding:0 12px}.st-general,.st-appearance{grid-template-columns:minmax(0,1fr)}.st-options{min-width:0;flex-wrap:wrap}}

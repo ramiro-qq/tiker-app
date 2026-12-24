@@ -56,6 +56,22 @@ impl Progress {
             });
         }
     }
+    pub(crate) fn thinking(&self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        if let Some(channel) = &self.0 {
+            let _ = channel.send(LearningProgress {
+                id: "digest-thinking".into(),
+                label: "中间整理过程".into(),
+                detail: String::new(),
+                state: "running".into(),
+                kind: Some("thinking".into()),
+                material: None,
+                response: Some(text.into()),
+            });
+        }
+    }
     pub(crate) fn response(&self, text: &str) {
         if text.trim().is_empty() {
             return;

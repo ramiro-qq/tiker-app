@@ -35,8 +35,17 @@ pub(crate) fn public_url(raw: &str) -> Result<reqwest::Url, String> {
 }
 pub(crate) async fn fetch(
     client: &reqwest::Client,
-    mut url: reqwest::Url,
+    url: reqwest::Url,
 ) -> Result<(String, reqwest::Url), String> {
+    fetch_scoped(client, url, false).await
+}
+
+pub(crate) async fn fetch_scoped(
+    client: &reqwest::Client,
+    mut url: reqwest::Url,
+    same_site: bool,
+) -> Result<(String, reqwest::Url), String> {
+    let root = url.clone();
     let mut redirects = 0;
     let mut response = loop {
         let response = client
@@ -64,29 +73,55 @@ pub(crate) async fn fetch(
             .and_then(|h| h.to_str().ok())
             .ok_or("来源重定向无效")?;
         url = public_url(url.join(next).map_err(|_| "来源重定向无效")?.as_str())?;
+        if same_site && !super::pages::site_scope_contains(&root, &url) {
+            return Err("已阻止跳转至站外或其他仓库".into());
+        }
         redirects += 1;
     };
-    if !response
+    let pdf = response
         .headers()
         .get("content-type")
-        .and_then(|s| s.to_str().ok())
-        .is_some_and(|s| {
-            s.contains("text/html")
-                || s.contains("text/plain")
-                || s.contains("application/xhtml")
-                || s.contains("xml")
-                || s.contains("markdown")
-                || (url.host_str() == Some("api.github.com") && s.contains("json"))
-        })
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|mime| {
+            mime.starts_with("application/pdf")
+                || (mime.starts_with("application/octet-stream") && url.path().ends_with(".pdf"))
+        });
+    if !pdf && root.host_str() == Some("arxiv.org") && root.path().starts_with("/pdf/") {
+        return Err("论文接口未返回 PDF".into());
+    }
+    if !pdf
+        && !response
+            .headers()
+            .get("content-type")
+            .and_then(|s| s.to_str().ok())
+            .is_some_and(|s| {
+                s.contains("text/html")
+                    || s.contains("text/plain")
+                    || s.contains("application/xhtml")
+                    || s.contains("xml")
+                    || s.contains("markdown")
+                    || (url.host_str() == Some("api.github.com") && s.contains("json"))
+            })
     {
         return Err("来源不是可读取网页".into());
     }
+    let limit = if pdf {
+        12 * 1024 * 1024
+    } else {
+        MAX_SOURCE_BYTES
+    };
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(source_request_error)? {
-        if bytes.len() + chunk.len() > MAX_SOURCE_BYTES {
+        if bytes.len() + chunk.len() > limit {
             return Err("来源页面过大".into());
         }
         bytes.extend_from_slice(&chunk);
+    }
+    if pdf {
+        let html = tokio::task::spawn_blocking(move || pdf_html(&bytes))
+            .await
+            .map_err(|_| "PDF 解析失败")??;
+        return Ok((html, url));
     }
     Ok((String::from_utf8_lossy(&bytes).into_owned(), url))
 }
@@ -515,4 +550,46 @@ mod candidate_tests {
                 .any(|(url, _)| url == "https://learn.example.org/tutorial")
         );
     }
+}
+
+fn pdf_html(bytes: &[u8]) -> Result<String, String> {
+    let text = pdf_extract::extract_text_from_mem(bytes).map_err(|_| "PDF 无法解析")?;
+    if text.trim().chars().count() < 100 {
+        return Err("PDF 缺少可提取的文本，可能是扫描件".into());
+    }
+    let escaped = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    Ok(format!(
+        "<html><body><main><p>{escaped}</p></main></body></html>"
+    ))
+}
+
+#[test]
+fn text_pdf_is_readable_and_escaped() {
+    use std::fmt::Write;
+    let content = format!(
+        "BT /F1 12 Tf 30 700 Td ({} <example> & data) Tj ET",
+        "Learning material ".repeat(8)
+    );
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut xref = String::from("xref\n0 6\n0000000000 65535 f \n");
+    for (i,obj) in ["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>","<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",&stream].iter().enumerate(){
+        writeln!(xref,"{:010} 00000 n ",pdf.len()).unwrap();
+        writeln!(pdf,"{} 0 obj\n{obj}\nendobj",i+1).unwrap();
+    }
+    let offset = pdf.len();
+    writeln!(
+        pdf,
+        "{xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF"
+    )
+    .unwrap();
+    let html = pdf_html(pdf.as_bytes()).unwrap();
+    assert!(html.contains("&lt;example&gt;"));
+    assert!(body_text(&html).contains("Learning material"));
 }

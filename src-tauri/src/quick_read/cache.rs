@@ -37,13 +37,12 @@ impl PageCache {
 
     fn get(&self, url: &str) -> Option<Arc<Page>> {
         let mut entries = self.entries.lock().unwrap();
-        while entries.front().is_some_and(|e| e.saved.elapsed() >= TTL) {
-            entries.pop_front();
-        }
-        entries
-            .iter()
-            .find(|e| e.url == url)
-            .map(|e| e.page.clone())
+        entries.retain(|e| e.saved.elapsed() < TTL);
+        let index = entries.iter().position(|e| e.url == url)?;
+        let entry = entries.remove(index)?;
+        let hit = entry.page.clone();
+        entries.push_back(entry);
+        Some(hit)
     }
 
     fn insert(&self, url: &str, page: &Page) {
@@ -71,7 +70,7 @@ impl PageCache {
         let page = Arc::new(page.clone());
         let url = url.to_owned();
         let mut entries = self.entries.lock().unwrap();
-        entries.retain(|e| e.url != url);
+        entries.retain(|e| e.url != url && e.saved.elapsed() < TTL);
         let mut total = bytes + entries.iter().map(|e| e.bytes).sum::<usize>();
         while entries.len() >= MAX_PAGES || total > MAX_BYTES {
             total -= entries.pop_front().unwrap().bytes;

@@ -1,8 +1,14 @@
+import { maintainStorage } from "./storage/retention.mjs";
+import { quickRead } from "./scenes/quick-read.mjs";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
-import { acknowledgeRun, runExplore } from "./graph/runtime.mjs";
+import { acknowledgeRun, runExplore } from "./scenes/explore.mjs";
 import { compileWorkflow, createStore } from "./config/store.mjs";
-import { TikerChatModel } from "./models/tiker.mjs";
+import { SceneRunner } from "./sdk/runner.mjs";
+const scenes = new Map([
+  ["run", runExplore],
+  ["quick-read", quickRead],
+]);
 const pending = new Map(),
   running = new Map(),
   sessions = new Set();
@@ -17,13 +23,20 @@ function host(method, params, signal) {
   if (pending.size >= 16) throw Error("Host request queue limit");
   const id = "host-" + randomUUID();
   return new Promise((resolve, reject) => {
-    // 模型 HTTP 总时限为 300 秒，另留 30 秒供宿主处理和回传结果。
+    // Writing is governed by the host idle watchdog and the workflow deadline.
     const isModel = method === "host.model";
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      signal?.removeEventListener("abort", abort);
-      reject(Error(isModel ? "等待模型响应超时，请重试" : "读取外部资料超时，请重试"));
-    }, isModel ? 330_000 : 120_000);
+    const timer = setTimeout(
+      () => {
+        pending.delete(id);
+        signal?.removeEventListener("abort", abort);
+        reject(
+          Error(
+            isModel ? "等待模型响应超时，请重试" : "读取外部资料超时，请重试",
+          ),
+        );
+      },
+      isModel ? (params.writingBatch ? 3_630_000 : 930_000) : 120_000,
+    );
     const abort = () => {
       clearTimeout(timer);
       pending.delete(id);
@@ -53,8 +66,8 @@ async function request(message) {
       send({ jsonrpc: "2.0", id, result: { cancelled: true } });
     return;
   }
-  if (!["run", "config"].includes(method)) throw Error("Unknown method");
-  if (!params.appDataRoot || !params.libraryRoot)
+  if (!scenes.has(method) && method !== "config") throw Error("Unknown method");
+  if (method !== "quick-read" && (!params.appDataRoot || !params.libraryRoot))
     throw Error("Host roots required");
   if (running.size >= 2) throw Error("Runtime concurrency limit");
   const controller = new AbortController();
@@ -62,10 +75,10 @@ async function request(message) {
   const session = params.libraryRoot + "\0" + params.sessionId;
   try {
     let result;
-    if (method === "run") {
+    if (scenes.has(method)) {
       if (sessions.has(session)) throw Error("Session already running");
       sessions.add(session);
-      result = await runExplore(params, {
+      result = await scenes.get(method)(params, {
         host,
         signal: controller.signal,
         progress: (progress) =>
@@ -77,7 +90,8 @@ async function request(message) {
       });
     } else {
       const store = createStore(params);
-      if (params.action === "run.ack") {
+      if(params.action==="storage.maintain")result=await maintainStorage(params.libraryRoot);
+      else if (params.action === "run.ack") {
         result = await acknowledgeRun({
           libraryRoot: params.libraryRoot,
           sessionId: params.payload?.sessionId,
@@ -86,7 +100,7 @@ async function request(message) {
         });
       } else if (params.action === "workflow.propose") {
         const snapshot = await store.dispatch("get");
-        const model = new TikerChatModel({
+        const model = new SceneRunner({
           modelId: params.payload?.modelId,
           host,
           signal: controller.signal,
@@ -109,7 +123,7 @@ async function request(message) {
     send({ jsonrpc: "2.0", id, result });
   } finally {
     running.delete(String(id));
-    if (method === "run") sessions.delete(session);
+    if (scenes.has(method)) sessions.delete(session);
   }
 }
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });

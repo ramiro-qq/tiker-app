@@ -8,6 +8,6 @@ export interface ArticleSummary {
   characters: number;
   pages?: number;
 }
-export function analyzeArticle(text: string, modelId: string, scope: QuickReadScope, options: AgentCallOptions): Promise<ArticleSummary> {
-  return requestAgent('quick_read_analyze', { text, modelId, scope }, { ...options, cancelCommand: 'quick_read_cancel' });
+export function analyzeArticle(text: string, modelId: string, scope: QuickReadScope, preferences: Record<string,string>, options: AgentCallOptions): Promise<ArticleSummary> {
+  return requestAgent('quick_read_analyze', { text, modelId, scope, preferences }, { ...options, cancelCommand: 'quick_read_cancel' });
 }

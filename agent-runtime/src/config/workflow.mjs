@@ -34,7 +34,7 @@ const maxima = {
   searches_per_round: 10,
   chapter_rewrites: 3,
   model_calls: 100,
-  active_minutes: 30,
+  active_minutes: 60,
   tool_concurrency: 4,
 };
 function check(ok, message) {

@@ -1,4 +1,4 @@
-import { tool } from "langchain";
+import { capability as tool } from "../sdk/runner.mjs";
 import { z } from "zod";
 export function createTools({
   host,
@@ -93,12 +93,20 @@ export function createTools({
     tool((p) => host("host.fetch", p, signal), {
       name: "fetch_page",
       description: "Read public source body.",
-      schema: z.object({ url: z.string().url(), query: z.string().optional() }),
+      schema: z.object({
+        url: z.string().url(),
+        scoped: z.boolean().optional(),
+        query: z.string().optional(),
+      }),
     }),
     tool((p) => host("host.github", p, signal), {
       name: "read_github",
       description: "Read public GitHub original files.",
-      schema: z.object({ url: z.string().url(), query: z.string().optional() }),
+      schema: z.object({
+        url: z.string().url(),
+        scoped: z.boolean().optional(),
+        query: z.string().optional(),
+      }),
     }),
     tool(
       async ({ skillId }) => {

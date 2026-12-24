@@ -3,9 +3,9 @@ import { Check, ChevronDown } from 'lucide-react';
 import './Select.css';
 
 type Option = { value: string; label: string };
-type Props = { label: string; value: string[]; options: Option[]; onChange: (value: string[]) => void };
+type Props = { disabled?:boolean; onFocus?:()=>void; single?: boolean; label: string; value: string[]; options: Option[]; onChange: (value: string[]) => void };
 
-export default function MultiSelect({ label, value, options, onChange }: Props) {
+export default function MultiSelect({ disabled, onFocus, single = false, label, value, options, onChange }: Props) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -13,6 +13,7 @@ export default function MultiSelect({ label, value, options, onChange }: Props) 
   const selected = options.findIndex(option => option.value === (value[0] ?? ''));
   const show = () => { setActive(Math.max(0, selected)); setOpen(true); };
   const choose = (option: Option) => {
+    if (single) { onChange(option.value ? [option.value] : []); setOpen(false); return; }
     onChange(!option.value ? [] : value.includes(option.value) ? value.filter(item => item !== option.value) : [...value, option.value]);
   };
   const selectedLabel = options[selected]?.label ?? label;
@@ -33,7 +34,7 @@ export default function MultiSelect({ label, value, options, onChange }: Props) 
   return <div className="ui-select" ref={root} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
   }}>
-    <button type="button" className="ui-select-trigger" role="combobox" aria-label={label}
+    <button type="button" disabled={disabled} onFocus={onFocus} className="ui-select-trigger" role="combobox" aria-label={label}
       aria-expanded={open} aria-haspopup="listbox" aria-controls={id}
       aria-activedescendant={open ? `${id}-${active}` : undefined}
       onClick={() => open ? setOpen(false) : show()} onKeyDown={event => {
@@ -51,11 +52,11 @@ export default function MultiSelect({ label, value, options, onChange }: Props) 
       }}>
       <span title={value.length ? value.map(item => options.find(option => option.value === item)?.label ?? item).join('、') : selectedLabel}>{selectedLabel}{value.length > 1 ? ` +${value.length - 1}` : ''}</span><ChevronDown size={16} aria-hidden="true" />
     </button>
-    {open && <div className="ui-select-options" id={id} role="listbox" aria-label={label} aria-multiselectable="true">
+    {open && <div className="ui-select-options" id={id} role="listbox" aria-label={label} aria-multiselectable={!single}>
       {options.map((option, index) => <div key={option.value} id={`${id}-${index}`} role="option"
         aria-selected={option.value ? value.includes(option.value) : !value.length} className={`ui-select-option${active === index ? ' is-active' : ''}`}
         onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(index)} onClick={() => choose(option)}>
-        <span>{option.label}</span><span className="ui-select-check" aria-hidden="true">{(option.value ? value.includes(option.value) : !value.length) && <Check size={14} />}</span>
+        <span>{option.label}</span><span className={single ? undefined : "ui-select-check"} aria-hidden="true">{(option.value ? value.includes(option.value) : !value.length) && <Check size={14} />}</span>
       </div>)}
     </div>}
   </div>;

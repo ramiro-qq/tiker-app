@@ -1,12 +1,12 @@
-# 探知证据运行时
+# Tiker Agent Runtime
 
 固定 Node >=22.23，ESM。`npm ci --include=dev && npm run build && npm test`。构建生成独立 `dist/main.mjs`；随包复制同级 `resources/`，不要求终端用户安装 Node/npm。根项目准备脚本负责目标 Node 二进制。
 
 stdin/stdout 使用双向 JSON-RPC NDJSON；stdout 不写日志。宿主仅提供 `host.model/search/fetch/github`，保管模型凭据并验证公开网络访问。模型只收到 modelId。每条协议消息最多 1 MiB，并发两个任务、每个会话一次一个任务。取消可在等待宿主响应时处理。
 
-运行由保存的 workflow DSL 编译为实际 StateGraph 节点和条件边，暂停后固定工作流快照和 Skill hash/version。SQLite 保存图 checkpoint、会话、工具 receipts 和发布 receipts。资料保存在资料库 `.tiker/explore/runs/<runId>/`，包含原始来源、原文 chunks、claim ledger、段落映射和复核报告。
+快读和探知通过 src/main.mjs 的场景表接入同一个 OpenAI Agents SDK Runner 适配层。快读由 Rust 处理范围、分批与预览，Node 执行每次规划、整理与写作。探知按资料库策略校验业务动作和必要条件，暂停后固定工作流快照和 Skill hash/version。SQLite 沿用 sessions、tool_cache 和 receipts，旧框架专有表不再读取或写入。资料保存在资料库 `.tiker/explore/runs/<runId>/`，包含原始来源、原文 chunks、claim ledger、段落映射和复核报告。
 
-默认采用明确标识的结构化行动兼容模式：LangChain 模型适配器验证 JSON，注册的真实工具由图调度；文字响应以完整响应接收。适配器保留原生工具调用 ID 并提供标准 bindTools/withStructuredOutput 接口，但本工作流不会宣称所有网关已通过原生工具或 token 流式能力探测。输入超出单节点上下文上限会停止；大批原始证据按页读取，写作与复核按实际引用 chunks 取证。模型错误最多修复一次，禁止隐式无限重试。单次活跃尝试最多 60 次模型调用、250k 累计 token（宿主返回 usage 时使用真实计数，否则按消息字节保守估算），以及 DSL 中不超过宿主上限的研究/抓取/改写预算；用户补充回答后开启新的有限尝试并保留此前 receipts。
+探知将学习偏好、来源约束、学习目标和验收任务带入研究与教学设计。运行时通过 SDK 自定义模型调用宿主，支持原生检索工具与结构化行动计划。未执行工具前端点返回 HTTP 400/422 时可退回结构化规划。SDK 远程追踪关闭。输入超出单节点上下文上限会停止；大批原始证据按页读取，写作与复核按实际引用 chunks 取证。模型错误最多修复一次，禁止隐式无限重试。单次活跃尝试最多 60 次模型调用、250k 累计 token（宿主返回 usage 时使用真实计数，否则按消息字节保守估算），以及 DSL 中不超过宿主上限的研究/抓取/改写预算；用户补充回答后开启新的有限尝试并保留此前 receipts。
 
 来源不足、指定入口无相关证据、API/版本缺少原始版本依据、段落映射不完整或语义复核不通过均不能返回 ready。first-party 判定采用受控的官方域名集或公开仓库版本路径与原文版本信息；不接受模型自己声称 primaryEvidence=true。未列入官方域名集的 API 来源会要求补充，不能自动当作官方。语义复核仍依赖所选模型，不代表独立人工验证。
 

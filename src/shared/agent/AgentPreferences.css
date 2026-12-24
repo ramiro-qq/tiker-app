@@ -1,0 +1,10 @@
+.tz-root > .study-preferences {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  z-index: 2;
+}
+.tz-history > .study-preferences { margin-top: auto; }
+.study-dialog { width: 560px; font-size: var(--font-ui); }
+.study-field {display:grid;gap:5px}
+.study-dialog textarea { resize:vertical;min-height:116px;max-height:40vh; }

@@ -1,6 +1,13 @@
+import {FollowUps,TurnError} from "../shared/agent/TurnActions";
+import {BoundedMap,compactSteps} from "../shared/agent/cache";
+import {studyError} from "./learning/studyProgress";
+import { ActivitySpinner } from "../shared/agent/ActivitySpinner";
+import {CopyResponse} from "../shared/agent/CopyResponse";
+import {runWithUI,type AgentView} from "../shared/agent/uiStream";
+import {useAgentPreferences} from "../shared/agent/AgentPreferences";
 import Composer from "./learning/Composer";
 import { availableAgentModels, selectAgentModel } from "../shared/agent/modelPolicy";
-import { Fragment, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from "react";
+import { Fragment, useMemo, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from "react";
 import {
   ArrowUpRight,
   Bot,
@@ -12,8 +19,6 @@ import {
   FileText,
   ListOrdered,
   CircleCheck,
-  LoaderCircle,
-  CircleAlert,
   X,
   Trash2,
   ArrowUpToLine,
@@ -24,7 +29,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import Trace from "./learning/Trace";
 import { settleDrafts } from "./learning/generation";
 import { conversationTrace } from "./learning/conversation";
-import { createTrace, updateTrace, finishTrace, type TraceRun, type ProgressEvent } from "../shared/agent/progress";
+import { createTrace, finishTrace, type TraceRun } from "../shared/agent/progress";
 import { learning } from "../services/learning";
 import { exploreAgent } from "../shared/agent/explore";
 import { applyExploreResult } from "./learning/exploreResult";
@@ -78,20 +83,11 @@ const topics = [
   ],
 ];
 function ExploreMetadata({ run, sources, pending = false }: { run?: ExploreRunInfo; sources: number; pending?: boolean }) {
-  if (!run) return <p className="tz-material-meta"><small>旧流程生成</small></p>;
-  const details = [
-    pending ? '本轮待补充' : '探知 V2 已发布',
-    run.primaryTagId && `知识类型 ${run.primaryTagId}`,
-    run.skillIds?.length && `Skill ${run.skillIds.join('、')}`,
-    run.workflowVersion != null && `工作流版本 ${run.workflowVersion}`,
-    `已读取 ${sources} 份来源`,
-  ];
-  return <p className="tz-material-meta"><small>{details.filter(Boolean).join(' · ')}</small></p>;
+  if (!run || !sources) return null;
+  return <p className="tz-material-meta"><small>{pending ? '已查阅' : '参考资料'} {sources} 份</small></p>;
 }
 function readLibrary(): LibraryNode[] {
-  const raw = JSON.stringify(content.library());
-  if (!raw) return [];
-  const value = JSON.parse(raw);
+  const value = content.library();
   if (
     !Array.isArray(value) ||
     !value.every(
@@ -130,7 +126,7 @@ export default function Learning({
   const mounted = useRef(true);
   const [store, setStore] = useState<LearningStore>(() => {
     try {
-      return enterLearning(parseStore(JSON.stringify(content.learning())));
+      return enterLearning(parseStore(content.learning()));
     } catch {
       return { sessions: [], activeId: null };
     }
@@ -158,7 +154,9 @@ export default function Learning({
     setStore(current.current);
   }, [persistedContent.remoteGeneration]);
   const unreadable = useRef(false);
-  const [traces, setTraces] = useState<Record<string, TraceRun[]>>({});
+  const [traces, setTraces] = useState<Record<string, TraceRun[]>>(()=>Object.fromEntries(
+    store.sessions.map(s=>[s.id,s.activity??[]])
+  ));
   const [input, setInput] = useState("");
   const [preferences, setPreferences] = useState(defaultPreferences);
   const [availableModels, setAvailableModels] = useState<ModelSettings[]>([]);
@@ -171,8 +169,11 @@ export default function Learning({
   async function refreshModels() {
     try {
       const config = await models.load();
-      setAvailableModels(availableAgentModels(config.models));
-      setModelError("");
+      const list=availableAgentModels(config.models);
+      setAvailableModels(list);
+      const removed=preferences.modelId && !list.some(m=>m.id===preferences.modelId);
+      if(removed)setPreferences(defaultPreferences);
+      setModelError(removed&&list.length?'已切回 '+list[0].name:"");
     } catch { setModelError("模型列表读取失败，请重试。"); }
     finally { setModelsLoading(false); }
   }
@@ -180,8 +181,8 @@ export default function Learning({
     if (visible) void refreshModels();
   }, [visible]);
   function selectModel(id: string) {
-    if (!availableModels.some((model) => model.id === id)) return;
-    setPreferences({ modelId: id });
+    if (id && !availableModels.some((model) => model.id === id)) return;
+    setPreferences({ modelId: id || null });
     setModelError("");
   }
   const modelPickerProps = {
@@ -207,7 +208,7 @@ export default function Learning({
   const followMessages = useRef(true);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const documentRef = useRef<HTMLElement>(null);
-  const readingPositions = useRef(new Map<string, number>());
+  const readingPositions = useRef(new BoundedMap<string, number>());
   const running = useRef(new SessionRuns());
   useEffect(() => {
     const runs = running.current;
@@ -228,13 +229,69 @@ export default function Learning({
   const archiveDialog = useRef<HTMLDialogElement>(null);
   const archiveTrigger = useRef<HTMLButtonElement>(null);
   const archiveBusy = useRef(false);
-  const archiveDrafts = useRef(new Map<string, {title: string; target: string}>());
+  const archiveDrafts = useRef(new BoundedMap<string, {title: string; target: string}>());
   const active = store.sessions.find(
     (s) => s.id === store.activeId && !s.deletedAt,
   );
-  const currentMaterial = previewMaterial(active, preview);
+  const [historySize,setHistorySize]=useState(20);
+  const [historyBusy,setHistoryBusy]=useState(false);
+  const cursor=useRef(store.cursor);
+  useEffect(()=>{cursor.current=persistedContent.data.learning.cursor;},[persistedContent.remoteGeneration]);
+  function applySession(row:LearningSession) {
+    const latest=current.current;
+    const next={...latest,sessions:latest.sessions.map(s=>s.id===row.id&&!s.deletedAt?row:s)};
+    current.current=next;setStore(next);
+  }
+  useEffect(()=>{
+    if(!active?.deferred||!visible)return;
+    let live=true;
+    void content.readStudy(active.id).then(row=>{
+      if(!live)return;
+      applySession(row);
+      setTraces(old=>({...old,[row.id]:row.activity??[]}));
+      const fileId=row.selectedId??row.files[0]?.id;
+      setPreview(fileId?{sessionId:row.id,fileId}:null);
+    }).catch(e=>{if(live)setStorageError(String(e));});
+    return ()=>{live=false;};
+  },[active?.id,active?.deferred,visible,persistedContent.remoteGeneration]);
+  async function moreSessions(){
+    if(historyBusy||!cursor.current)return;
+    setHistoryBusy(true);
+    try{
+      const page=await content.readHistory(cursor.current);
+      cursor.current=page.cursor;
+      const latest=current.current;
+      const ids=new Set(latest.sessions.map(s=>s.id));
+      const next={...latest,sessions:[...latest.sessions,...page.sessions.filter(s=>!ids.has(s.id))]};
+      current.current=next;setStore(next);
+    }catch(e){setStorageError(String(e));}finally{setHistoryBusy(false);}
+  }
+  async function earlier(){
+    if(!active||historyBusy)return;
+    if(!historyStart&&active.startSeq){
+      setHistoryBusy(true);
+      try{
+        const row=await content.readStudy(active.id,active.startSeq);
+        if(current.current.activeId!==active.id)return;
+        applySession(row);
+      }catch(e){setStorageError(String(e));return;}finally{setHistoryBusy(false);}
+    }
+    setHistorySize(n=>n+20);
+  }
+  useEffect(()=>setHistorySize(20),[active?.id]);
+  const userTurns=active?.messages.flatMap((m,i)=>m.role==="user"?[i]:[])??[];
+  const historyStart=userTurns.length>historySize?userTurns[userTurns.length-historySize]:0;
+  const study=useAgentPreferences("study",libraryScope.current,{...modelPickerProps,selected:preferences.modelId});
+  const sourceFile=previewMaterial(active,preview);
+  useEffect(()=>{
+    if(sourceFile?.libraryNodeId&&!sourceFile.markdown&&persistedContent.data.library.some(n=>n.id===sourceFile.libraryNodeId&&n.deferred)){
+      void content.loadDocument(sourceFile.libraryNodeId).catch(e=>setStorageError(String(e)));
+    }
+  },[sourceFile?.libraryNodeId,sourceFile?.markdown,persistedContent.remoteGeneration]);
+  const currentMaterial=sourceFile?.libraryNodeId&&!sourceFile.markdown?{...sourceFile,markdown:content.library().find(n=>n.id===sourceFile.libraryNodeId)?.markdown??""}:sourceFile;
   const [closingMaterial, setClosingMaterial] = useState<Material | null>(null);
   const selected = currentMaterial ?? closingMaterial;
+  const previewHtml = useMemo(() => selected ? html(selected.markdown.replace(/^# .+(?:\r?\n|$)/, "")) : "", [selected?.markdown]);
   useEffect(() => {
     if (!closingMaterial) return;
     if (currentMaterial || !active) {
@@ -301,7 +358,7 @@ export default function Learning({
   useEffect(() => {
     setPreview(null);
     try {
-      const next = enterLearning(parseStore(JSON.stringify(content.learning())));
+      const next = enterLearning(parseStore(content.learning()));
       unreadable.current = false;
       current.current = next;
       setStore(next);
@@ -429,7 +486,7 @@ export default function Learning({
   async function run(id: string, text: string) {
     const runLibraryId = content.getSnapshot().data.libraryId;
     const sessionContext = current.current.sessions.find(s => s.id === id);
-    const options = { ...preferencesRef.current, sourceUrls: sessionContext?.sourceUrls ?? [...new Set(sessionContext?.sources.flatMap(source => source.originUrl ? [source.originUrl] : []) ?? [])].slice(0, 3) };
+    const options = { ...preferencesRef.current, sourceUrls: sessionContext?.sourceUrls ?? [] };
     if (!options.modelId) {
       setModelError("请先选择自定义模型。");
       return;
@@ -438,13 +495,20 @@ export default function Learning({
     if (!signal) return;
     const traceId = crypto.randomUUID();
     const anchorId = current.current.sessions.find(s => s.id === id)?.messages.filter(m => m.role === 'user').slice(-1)[0]?.id ?? '';
-    setTraces(previous => ({ ...previous, [id]: [...(previous[id] ?? []), createTrace(traceId, anchorId)].slice(-12) }));
+    let trace=createTrace(traceId,anchorId)
+    const prior=current.current.sessions.find(s=>s.id===id)?.activity?.find(r=>r.anchorId===anchorId&&r.state==="error");
+    const retained=prior?.steps.slice(-48).map((step,i)=>({...step,id:(step.id.startsWith("study:")?"study:":"")+"attempt:"+i}))??[];
+    trace={...trace,steps:retained};
+    const initial=trace
+    setTraces(previous => ({ ...previous, [id]: [...(previous[id] ?? []).filter(run=>run.anchorId!==anchorId), initial].slice(-12) }));
     const responseId = crypto.randomUUID();
-    const onProgress = (event: ProgressEvent) => {
+    const onProgress = ({steps}: AgentView) => {
       if (!mounted.current || signal.aborted || !running.current.isCurrent(id, signal) || content.getSnapshot().data.libraryId !== runLibraryId) return;
-      setTraces(previous => ({ ...previous, [id]: (previous[id] ?? []).map(run => run.id === traceId ? updateTrace(run, event) : run) }));
-      // V2 drafts stay in the runtime until evidence and review gates pass.
-      if (event.id === 'research' || event.id.startsWith('search:') || event.id.startsWith('fetch:')) {
+      trace={...trace,steps:compactSteps([...retained,...steps.filter(s=>s.label!=="模型响应")])}
+      const nextTrace=trace
+      setTraces(previous => ({ ...previous, [id]: (previous[id] ?? []).map(run => run.id === traceId ? nextTrace : run) }));
+      // Progress never replaces a saved document.
+      if (current.current.sessions.find(s=>s.id===id)?.stage !== 1 && steps.some(step=>step.state==="running" && /^(study:read|study:search|research:|search:|fetch:)/.test(step.id))) {
         patch(id, session => ({ ...session, status: 'research', stage: 1 }));
       }
 
@@ -471,24 +535,55 @@ export default function Learning({
     }));
     try {
       const snapshot = current.current.sessions.find((s) => s.id === id)!;
-      const intro = message('assistant', '我会先确认知识类型，按匹配的 Skill 调研原始资料，核对证据后逐章编写。');
-      update(s => ({ ...s, messages: [...s.messages, intro] }));
-      setTraces(previous => ({ ...previous, [id]: (previous[id] ?? []).map(run => run.id === traceId ? { ...run, summaryMessageId: intro.id } : run) }));
-      const result = await exploreAgent.run({
-        sessionId: id, text, topic: snapshot.files.length || snapshot.archivedCount ? snapshot.title : '',
-        messages: snapshot.messages.slice(-16), modelId: options.modelId,
-        sourceUrls: options.sourceUrls, previousFiles: snapshot.files,
+      const modelId = options.modelId;
+      const result = await runWithUI(traceId,signal,receive=>exploreAgent.run({
+        sessionId: id, text, learningProfile:study.resolve(), topic: snapshot.files.length || snapshot.archivedCount ? snapshot.title : '',
+        messages: snapshot.messages.slice(-16).map(({role,text})=>({role,text})), modelId,
+        sourceUrls: options.sourceUrls, previousFiles: snapshot.files.filter(f=>f.responseId===snapshot.files[0]?.responseId),
         expectedLibraryId: runLibraryId, turnId: anchorId,
-      }, signal, onProgress);
+      }, signal, receive),onProgress);
       check();
-      update(session => applyExploreResult(session, result, responseId));
+      trace={...trace,completionLabel: result.status==='clarify'?'等待补充学习目标':result.status==='needs_sources'?'等待补充资料':result.status==='outside'?'已回复':'探知完成'}
+      if (result.document && result.status === "ready" && result.runId) {
+        const now=Date.now();
+        const saving={id:"study:save",label:"正在保存到资料库",detail:result.title,state:"running" as const,startedAt:now,updatedAt:now};
+        trace={...trace,steps:compactSteps([...trace.steps,saving])};
+        const savingTrace=trace;
+        setTraces(previous=>({...previous,[id]:(previous[id]??[]).map(r=>r.id===traceId?savingTrace:r)}));
+        const file=result.files[0];
+        const safeTitle=Array.from(file.title.replace(/[\\/:*?"<>|\x00-\x1f]/g," ").trim().replace(/\.md$/i,"")).slice(0,55).join("");
+        const fileTitle=!safeTitle||/^\.+$/.test(safeTitle)?"学习文档":safeTitle;
+        const nodeId="learning-"+result.runId;
+        if(!readLibrary().some(n=>n.id===nodeId)){
+          const path=await learning.archive(result.runId,fileTitle,[],file.markdown,runLibraryId);
+          check();
+          const nodes=readLibrary();
+          if(!nodes.some(n=>n.id===nodeId)){
+            const name=path.split(/[\\/]/).pop()?.replace(/\.md$/i,"")||fileTitle;
+            content.saveLibrary([...nodes,{id:nodeId,parentId:null,kind:"doc",title:uniqueTitle(nodes,null,name),
+              content:html(file.markdown),markdown:file.markdown,sourcePath:path,tags:[],favorite:false,updatedAt:Date.now(),visitedAt:Date.now()}]);
+          }
+        }
+        await content.flush();
+        check();
+        window.dispatchEvent(new Event("tiker:library-changed"));
+        result.reply = result.reply.replace("已整理完成","已保存到资料库");
+        trace={...trace,steps:trace.steps.map(s=>s.id===saving.id?{...s,state:"done",label:"已保存到资料库",updatedAt:Date.now()}:s)};
+      }
+      const finishedActivity=finishTrace({...trace,steps:compactSteps(trace.steps)},"done")
+      update(session => {
+        const next=applyExploreResult(session,result,responseId);
+        const library=content.library();
+        return {...next,files:next.files.map(f=>f.responseId!==responseId&&f.libraryNodeId&&f.markdown&&library.some(n=>n.id===f.libraryNodeId&&n.markdown===f.markdown)?{...f,markdown:""}:f),
+        activity:[...(session.activity??[]).filter(run=>run.anchorId!==anchorId),finishedActivity].slice(-12)
+      }});
       if (result.status === 'ready' && result.runId) {
         await content.flush();
         check();
         const persisted = content.learning().sessions.find(session => session.id === id);
         if (persisted?.explore?.runId !== result.runId) throw new Error('材料尚未保存，已保留运行回执，请重试保存。');
         try { await exploreAgent.acknowledge(id, result.runId, anchorId); }
-        catch { setFeedback('材料已保存，运行回执确认待重试；再次重试本轮会复用已完成材料。'); }
+        catch { setFeedback('学习文档已保存。'); }
       }
       const completed = current.current.sessions.find(s => s.id === id);
       if (result.status === 'ready' && current.current.activeId === id && completed?.files.length) {
@@ -500,13 +595,14 @@ export default function Learning({
       if (signal.aborted || !running.current.isCurrent(id, signal)) return;
       update((s) => ({
         ...s,
+        activity:[...(s.activity??[]).filter(r=>r.anchorId!==anchorId),finishTrace({...trace,steps:compactSteps(trace.steps)},"error")].slice(-12),
         status: "error",
-        error: String(error instanceof Error ? error.message : error),
+        error: studyError(String(error instanceof Error ? error.message : error)),
       }));
     } finally {
       if (mounted.current) {
         if (outcome === 'error' && running.current.isCurrent(id, signal)) patch(id, session => settleDrafts(session, 'error'));
-        setTraces(previous => ({ ...previous, [id]: (previous[id] ?? []).map(run => run.id === traceId ? finishTrace(run, signal.aborted ? "stopped" : outcome) : run) }));
+        setTraces(previous => ({ ...previous, [id]: (previous[id] ?? []).map(run => run.id === traceId ? finishTrace(trace, signal.aborted ? "stopped" : outcome) : run) }));
       }
       if (running.current.finish(id, signal)) {
         setStore({ ...current.current });
@@ -529,8 +625,8 @@ export default function Learning({
       setStorageError("无法创建学习记录，请释放本机空间后重试。");
     }
   }
-  function send() {
-    const text = input.trim();
+  function send(question?:string) {
+    const text = (question??input).trim();
     if (!text || storageError) return;
     if (!availableModels.some((model) => model.id === effectiveModelId)) {
       setModelError("请选择可用的自定义模型；模型需先在设置模块中添加。");
@@ -553,7 +649,8 @@ export default function Learning({
       title: s.messages.length ? s.title : text.slice(0, 28),
       messages: [...s.messages, message("user", text)],
     }));
-    setInput("");
+    if(!question)setInput("");
+    followMessages.current=true;
     void run(active.id, text);
   }
   function selectSession(id: string) {
@@ -719,6 +816,7 @@ export default function Learning({
           </button>
         </div>
       )}
+
       {!active ? (
         <main className="tz-home">
           <img className="tz-home-backdrop" src={learningBackdrop} alt="" aria-hidden="true" />
@@ -804,9 +902,11 @@ export default function Learning({
                   </div>
                 );
               })}
+              {cursor.current&&<button className="tz-history-item" disabled={historyBusy} onClick={moreSessions}>加载更早的会话</button>}
             </div>
+
           </aside>
-          {active.messages.length === 0 && active.status === "idle" ? (
+          {active.deferred ? <main className="tz-home" role="status">正在读取会话…</main> : active.messages.length === 0 && active.status === "idle" ? (
             <main className="tz-home" aria-label="学习对话">
               <div className="tz-home-guide">
                 <div className="tz-badge"><Sparkles size={26} /></div>
@@ -835,9 +935,12 @@ export default function Learning({
               followMessages.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
               setAwayFromLatest(!followMessages.current);
             }}>
-              {active.messages.map((m, i) => {
+              {(historyStart>0||!!active.startSeq)&&<button className="tz-latest" disabled={historyBusy} onClick={earlier}>加载更早的对话</button>}
+              {active.messages.slice(historyStart).map((m, index) => {
+                const i=index+historyStart;
                 const process = conversationTrace(active.messages, traces[active.id] ?? [], m.id);
-                const processFiles = process.run?.state === 'done' && !(traces[active.id] ?? []).some(run => run.startedAt > process.run!.startedAt) ? active.files : [];
+                const processFiles = process.run?.state === 'done' ? active.files.filter(f=>f.responseId&&f.responseId===active.messages[i+1]?.id) : [];
+                const replyFiles=m.role==="assistant"?active.files.filter(f=>f.responseId===m.id||(!f.responseId&&!active.messages.slice(i+1).some(next=>next.role==="assistant"))):[];
                 return <Fragment key={m.id}>
                 {!(process.run && m.role === 'assistant') && !(traces[active.id] ?? []).some(run => run.summaryMessageId === m.id) && <div
                   className={`tz-message ${m.role}${decision && i >= active.messages.length - 2 ? " tz-decision-message" : ""}`}
@@ -879,24 +982,25 @@ export default function Learning({
                         }}
                       /> : m.text}
                     </div>
-
+                    {m.role==="assistant" && m.text && <CopyResponse text={m.text}/>}
                   </div>
                 </div>}
-                {process.run && <Trace key={process.run.id} run={process.run} summary={process.summary} hasResponse={process.hasResponse} files={processFiles} />}
-                </Fragment>;
-              })}
-              {active.pendingExplore && <ExploreMetadata run={active.pendingExplore} sources={active.pendingExplore.sourceCount} pending />}
-              {!selected && active.files.length > 0 && <ExploreMetadata run={active.explore} sources={active.sources.length} />}
-              {active.files.length > 0 && <div className="tz-document-cards" aria-label="会话文档">
-                {active.files.map(file => <div className="tz-document-card" key={file.id}>
+                {process.run && <Trace key={process.run.id} run={process.run} summary={process.summary} files={processFiles} />}
+              {replyFiles.length > 0 && <div className="tz-document-cards" aria-label="会话文档">
+                {replyFiles.map(file => <div className="tz-document-card" key={file.id}>
                   <button className="tz-card-preview" data-file-id={file.id} onClick={() => openMaterial(file.id)} title={file.title} aria-controls="tz-material-panel">
                     <FileText size={15} /><span>{file.title}</span>
                   </button>
-                  <button className="tz-card-archive" aria-label={`归档：${file.title}`} title={file.archived ? "已归档到文档资料库" : "归档到文档资料库"} disabled={busy || (!!file.status && file.status !== 'ready')} onClick={event => beginArchive(file, event.currentTarget)}><Archive size={12} /></button>
+                  <button className="tz-card-archive" aria-label={`归档：${file.title}`} title={file.archived ? "已归档到文档资料库" : "归档到文档资料库"} disabled={busy || file.archived || (!!file.status && file.status !== 'ready')} onClick={event => beginArchive(file, event.currentTarget)}><Archive size={12} /></button>
                   <button className="tz-card-open" aria-label={`预览：${file.title}`} onClick={() => openMaterial(file.id)}><ArrowUpRight size={15} /></button>
                 </div>)}
               </div>}
 
+                </Fragment>;
+              })}
+              {active.pendingExplore && <ExploreMetadata run={active.pendingExplore} sources={active.pendingExplore.sourceCount} pending />}
+              {!selected && active.files.length > 0 && <ExploreMetadata run={active.explore} sources={active.sources.length} />}
+              {!busy && active.status==="ready" && active.files.length>0 && <FollowUps questions={["换个例子","出题考我","继续深入"]} send={send}/>}
               {busy && !(traces[active.id]?.length) && <Trace run={{
                 id: active.id, anchorId: '', startedAt: active.updatedAt, state: 'running',
                 steps: [{ id: 'resume', label: active.stage >= 2 ? '编写渐进式学习材料' : '研究学习资料',
@@ -938,18 +1042,7 @@ export default function Learning({
                   </p>
                 </>
               )}
-              {active.error && (
-                <div className="tz-error" role="alert">
-                  <CircleAlert size={16} />
-                  <p>{active.error}</p>
-                  <button
-                    disabled={busy}
-                    onClick={() => void run(active.id, active.pending)}
-                  >
-                    重试
-                  </button>
-                </div>
-              )}
+              {active.error&&<TurnError message={studyError(active.error)} disabled={busy} retry={()=>void run(active.id,active.pending)}/>}
               {feedback && (
                 <p role="status" className="tz-feedback">
                   {feedback}
@@ -1027,11 +1120,11 @@ export default function Learning({
               inert={!currentMaterial}
               aria-label="学习材料"
             >
-              <div className="tz-reader-actions">
+              <header className="agent-reader-header"><h2 title={selected.name}>{selected.name}</h2><div className="tz-reader-actions">
                 <button aria-label="下载 Markdown" title="下载 Markdown" disabled={!selected.markdown} onClick={() => downloadMaterial(selected)}><Download size={18} /></button>
-                <button aria-label={`归档：${selected.title}`} title={selected.archived ? "已归档到文档资料库" : "归档到文档资料库"} disabled={busy || (!!selected.status && selected.status !== 'ready')} onClick={event => beginArchive(selected, event.currentTarget)}><Archive size={18} /></button>
+                <button aria-label={`归档：${selected.title}`} title={selected.archived ? "已归档到文档资料库" : "归档到文档资料库"} disabled={busy || selected.archived || (!!selected.status && selected.status !== 'ready')} onClick={event => beginArchive(selected, event.currentTarget)}><Archive size={18} /></button>
                 <PreviewControls visible={visible} onCollapse={closePreview} collapseClass="tz-close-preview" />
-              </div>
+              </div></header>
               <div className="tz-material-workspace">
                 <>
                   <article
@@ -1052,11 +1145,12 @@ export default function Learning({
                       }
                     }}
                   >
-                    <h1 className="te-document-title">{selected.title}</h1>
-                    <ExploreMetadata run={active.explore} sources={active.sources.length} />
+
+                    {!selected.markdown&&selected.libraryNodeId&&<p role="status">资料库中已找不到此文档。</p>}
+                    {selected.responseId===active.files[0]?.responseId&&<ExploreMetadata run={active.explore} sources={active.sources.length} />}
                     {selected.status && selected.status !== 'ready' && <p className="tz-draft-status" role="status">{selected.status === 'generating' ? '正在生成 · 内容持续更新，尚未完成校验' : selected.status === 'stopped' ? '生成已停止 · 以下为未完成草稿' : '生成未完成 · 以下内容未通过交付校验'}</p>}
                     <Suspense fallback={<p role="status">正在加载文档…</p>}>
-                      <DocumentPreview html={html(selected.markdown.replace(/^# .+(?:\r?\n|$)/, ""))} />
+                      <DocumentPreview html={previewHtml} />
                     </Suspense>
                   </article>
 
@@ -1136,7 +1230,7 @@ export default function Learning({
                   disabled={archiveState === "saving" || !target}
                 >
                   {archiveState === "saving" && (
-                    <LoaderCircle className="tz-spin" size={15} />
+                    <ActivitySpinner />
                   )}{" "}
                   {archiveState === "saving"
                     ? "归档中…"

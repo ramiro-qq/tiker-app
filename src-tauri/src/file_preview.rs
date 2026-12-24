@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
@@ -49,36 +49,24 @@ pub struct Descriptor {
     format: String,
     revision: String,
 }
-#[derive(Serialize, Deserialize)]
-struct Grants {
-    version: u8,
-    files: HashMap<String, PathBuf>,
-    #[serde(default)]
-    names: HashMap<String, String>,
-}
-fn grants_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("file-grants.json"))
-}
 pub fn setup(app: &tauri::AppHandle) -> Result<(), String> {
-    let path = grants_path(app)?;
-    if path.exists() {
-        let saved: Grants = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("附件授权记录损坏：{e}"))?;
-        if saved.version != 1 {
-            return Err("不支持的附件授权版本".into());
+    let db = crate::storage::device(app)?;
+    let state = app.state::<PreviewState>();
+    let mut grants = state.grants.lock().map_err(crate::storage::err)?;
+    let mut names = state.names.lock().map_err(crate::storage::err)?;
+    let mut stmt = db
+        .prepare("SELECT id,path,name FROM grants")
+        .map_err(crate::storage::err)?;
+    let mut rows = stmt.query([]).map_err(crate::storage::err)?;
+    while let Some(row) = rows.next().map_err(crate::storage::err)? {
+        let id: String = row.get(0).map_err(crate::storage::err)?;
+        grants.insert(
+            id.clone(),
+            PathBuf::from(row.get::<_, String>(1).map_err(crate::storage::err)?),
+        );
+        if let Some(name) = row.get(2).map_err(crate::storage::err)? {
+            names.insert(id, name);
         }
-        *app.state::<PreviewState>()
-            .names
-            .lock()
-            .map_err(|_| "附件名称锁不可用")? = saved.names;
-        *app.state::<PreviewState>()
-            .grants
-            .lock()
-            .map_err(|e| e.to_string())? = saved.files;
     }
     Ok(())
 }
@@ -100,23 +88,13 @@ fn register(app: &tauri::AppHandle, path: PathBuf) -> Result<Attachment, String>
         });
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let mut next = grants.clone();
-    next.insert(id.clone(), path.clone());
-    let target = grants_path(app)?;
-    fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
-    let temp = target.with_extension("tmp");
-    fs::write(
-        &temp,
-        serde_json::to_vec(&Grants {
-            version: 1,
-            files: next.clone(),
-            names: state.names.lock().map_err(|_| "附件名称锁不可用")?.clone(),
-        })
-        .map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    fs::rename(temp, target).map_err(|e| e.to_string())?;
-    *grants = next;
+    crate::storage::device(app)?
+        .execute(
+            "INSERT INTO grants(id,path) VALUES(?,?)",
+            rusqlite::params![id, path.to_str().ok_or("文件路径编码无效")?],
+        )
+        .map_err(crate::storage::err)?;
+    grants.insert(id.clone(), path.clone());
     Ok(Attachment {
         grant_id: id,
         name: path

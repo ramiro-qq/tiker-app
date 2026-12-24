@@ -18,13 +18,14 @@ function launch(modelDelay = 0) {
         if (chunk.toString().includes('"id":"host-')) mock.timers.tick(${modelDelay});
       });
     `;
-    args.unshift('--import', 'data:text/javascript,' + encodeURIComponent(setup));
+    args.unshift(
+      "--import",
+      "data:text/javascript," + encodeURIComponent(setup),
+    );
   }
-  const child = spawn(
-    process.execPath,
-    args,
-    { stdio: ["pipe", "pipe", "pipe"] },
-  );
+  const child = spawn(process.execPath, args, {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   const queue = [],
     waiters = [];
   const lines = createInterface({ input: child.stdout });
@@ -115,29 +116,41 @@ test(
     }
   },
 );
-test("model watchdog rejects overdue calls and ignores late replies", { timeout: 15000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "tiker-rpc-timeout-"));
-  const rpc = launch(331_000);
-  try {
-    const roots = { appDataRoot: root + "/app", libraryRoot: root + "/lib" };
-    rpc.send({ id: 1, method: "run", params: { ...roots, sessionId: "s", text: "你好", modelId: "m" } });
-    for (;;) {
-      const m = await rpc.next();
-      if (m.method === "progress") continue;
-      if (m.method === "host.model") {
-        rpc.send({ id: m.id, result: { content: "{}" } });
-        continue;
+test(
+  "model watchdog rejects overdue calls and ignores late replies",
+  { timeout: 15000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "tiker-rpc-timeout-"));
+    const rpc = launch(931_000);
+    try {
+      const roots = { appDataRoot: root + "/app", libraryRoot: root + "/lib" };
+      rpc.send({
+        id: 1,
+        method: "run",
+        params: { ...roots, sessionId: "s", text: "你好", modelId: "m" },
+      });
+      for (;;) {
+        const m = await rpc.next();
+        if (m.method === "progress") continue;
+        if (m.method === "host.model") {
+          rpc.send({ id: m.id, result: { content: "{}" } });
+          continue;
+        }
+        assert.equal(m.id, 1);
+        assert.match(m.error.message, /等待模型响应超时/);
+        break;
       }
-      assert.equal(m.id, 1);
-      assert.match(m.error.message, /等待模型响应超时/);
-      break;
+      rpc.send({
+        id: 2,
+        method: "config",
+        params: { ...roots, action: "get" },
+      });
+      assert.equal((await rpc.next()).id, 2);
+    } finally {
+      rpc.stop();
     }
-    rpc.send({ id: 2, method: "config", params: { ...roots, action: "get" } });
-    assert.equal((await rpc.next()).id, 2);
-  } finally {
-    rpc.stop();
-  }
-});
+  },
+);
 test(
   "process accepts cancellation while model response is pending",
   { timeout: 15000 },
@@ -180,3 +193,44 @@ test(
     }
   },
 );
+
+test(
+  "bundled quick read reuses the selected model for successive batches",
+  { timeout: 10000 },
+  async () => {
+    const child = launch();
+    try {
+      for (const id of ["group", "final"]) {
+        child.send({
+          id,
+          method: "quick-read",
+          params: {
+            modelId: "reading-model",
+            messages: [
+              { role: "system", content: "整理" },
+              { role: "user", content: id },
+            ],
+          },
+        });
+        const call = await child.next();
+        assert.equal(call.method, "host.model");
+        assert.equal(call.params.modelId, "reading-model");
+        assert.equal(call.params.messages.at(-1).content, id);
+        child.send({ id: call.id, result: { content: "笔记" + id } });
+        const reply = await child.next();
+        assert.equal(reply.result, "笔记" + id);
+      }
+    } finally {
+      child.stop();
+    }
+  },
+);
+
+test("reading passes multiline preferences as user data and ignores retired fields", async () => {
+  const { readingInput } = await import("../src/scenes/quick-read.mjs");
+  assert.equal(readingInput("body", { depth: "旧配置" }), "body");
+  assert.deepEqual(
+    JSON.parse(readingInput("body", { prompt: "先写结论\n保留数据" })),
+    { preference: "先写结论\n保留数据", source: "body" },
+  );
+});
