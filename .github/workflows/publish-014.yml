@@ -1,27 +1,37 @@
 name: Publish Tiker v0.1.4
 on:
-  workflow_run:
-    workflows: ["Build release candidates"]
-    types: [completed]
+  push:
     branches: [main]
+    paths: ['.github/workflows/publish-014.yml']
 permissions:
   contents: write
+  actions: read
 jobs:
   publish:
-    if: >-
-      github.event.workflow_run.id == 51588554751 &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_sha == '2e20aa9272c40e6a83b3622ec98905b1ac5a5e11' &&
-      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    concurrency: tiker-v0.1.4
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      EXPECTED: 2e20aa9272c40e6a83b3622ec98905b1ac5a5e11
+      RELEASE_TAG: v0.1.4
     steps:
-      - name: Publish the verified draft for this build only
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          EXPECTED: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.EXPECTED }}
+          persist-credentials: false
+      - name: Verify build identity and retrieve the four platform bundles
         run: |
-          set -euo pipefail
+          set -eo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/51588554751 --jq .head_sha)" = "$EXPECTED"
+          gh run download 51588554751 --pattern 'tiker-*' --dir candidates
+          find candidates -type f -printf '%P\n' | sed 's/^/::notice::/'
+      - name: Verify platform checksums
+        run: GITHUB_SHA="$EXPECTED" node scripts/release.mjs prepare
+      - name: Verify draft and publish
+        run: |
+          set -eo pipefail
+          GITHUB_SHA="$EXPECTED" node scripts/release.mjs draft
           test "$(gh api "repos/$GH_REPO/commits/v0.1.4" --jq .sha)" = "$EXPECTED"
           gh release view v0.1.4 --json isDraft,assets,body | jq -e '
             .isDraft and (.body | contains(env.EXPECTED)) and
