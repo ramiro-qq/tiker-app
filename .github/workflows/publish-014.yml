@@ -25,13 +25,14 @@ jobs:
           set -eo pipefail
           test "$(gh api repos/$GH_REPO/actions/runs/51588554751 --jq .head_sha)" = "$EXPECTED"
           gh run download 51588554751 --pattern 'tiker-*' --dir candidates
-          find candidates -type f -printf '%P\n' | sed 's/^/::notice::/'
+          echo "::notice::$(find candidates -name '*.dmg' -printf '%P ')"
       - name: Verify platform checksums
-        run: GITHUB_SHA="$EXPECTED" node scripts/release.mjs prepare
+        run: |
+          GITHUB_SHA="$EXPECTED" node scripts/release.mjs prepare 2>err || { grep -E '^([A-Za-z]*Error| *at file:)' err | head -4 | sed 's/^/::error::/'; exit 1; }
       - name: Verify draft and publish
         run: |
           set -eo pipefail
-          GITHUB_SHA="$EXPECTED" node scripts/release.mjs draft
+          GITHUB_SHA="$EXPECTED" node scripts/release.mjs draft 2>err || { grep -E '^(gh:|HTTP |[A-Za-z]*Error| *at file:)' err | head -5 | cut -c1-170 | sed 's/^/::error::/'; exit 1; }
           test "$(gh api "repos/$GH_REPO/commits/v0.1.4" --jq .sha)" = "$EXPECTED"
           gh release view v0.1.4 --json isDraft,assets,body | jq -e '
             .isDraft and (.body | contains(env.EXPECTED)) and
