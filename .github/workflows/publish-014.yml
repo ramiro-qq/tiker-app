@@ -1,0 +1,30 @@
+name: Publish Tiker v0.1.4
+on:
+  workflow_run:
+    workflows: ["Build release candidates"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.id == 51586518236 &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_sha == 'd35cd43429ccdda24aed045baaa2725b7094b157' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the verified draft for this build only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/v0.1.4" --jq .sha)" = "$EXPECTED"
+          gh release view v0.1.4 --json isDraft,assets,body | jq -e '
+            .isDraft and (.body | contains(env.EXPECTED)) and
+            (.assets | length == 9) and
+            (.assets | all(.state == "uploaded" and .size > 0))'
+          gh release edit v0.1.4 --draft=false
