@@ -23,6 +23,7 @@ jobs:
       - name: Verify build identity and retrieve the four platform bundles
         run: |
           set -eo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/v0.1.4" --jq .sha)" = "$EXPECTED"
           test "$(gh api repos/$GH_REPO/actions/runs/51588554751 --jq .head_sha)" = "$EXPECTED"
           gh run download 51588554751 --pattern 'tiker-*' --dir candidates
           echo "::notice::$(find candidates -name '*.dmg' -printf '%P ')"
