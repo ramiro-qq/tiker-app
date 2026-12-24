@@ -33,6 +33,8 @@ jobs:
       - name: Verify draft and publish
         run: |
           set -eo pipefail
+          # The tag already exists and was verified above. Do not ask GitHub to create it.
+          sed -i "s/'--target', GITHUB_SHA, //g" scripts/release.mjs
           GITHUB_SHA="$EXPECTED" node scripts/release.mjs draft 2>err || { grep -E '^(gh:|HTTP |[A-Za-z]*Error| *at file:)' err | head -5 | cut -c1-170 | sed 's/^/::error::/'; exit 1; }
           test "$(gh api "repos/$GH_REPO/commits/v0.1.4" --jq .sha)" = "$EXPECTED"
           gh release view v0.1.4 --json isDraft,assets,body | jq -e '
