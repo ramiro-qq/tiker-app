@@ -1,5 +1,5 @@
 .plugins-page{font-family:var(--font-family-ui);line-height:var(--line-height-ui);flex:1;min-width:0;overflow:auto;background:var(--surface);color:var(--ink)}
-.plugins-content{width:100%;padding:var(--page-padding)}
+.plugins-content{width:100%;max-width:1000px;margin-inline:auto;padding:var(--page-padding)}
 .plugins-product{display:flex;align-items:center;gap:20px;padding-bottom:32px;border-bottom:1px solid var(--line)}
 .plugins-product>img{width:44px;height:auto;object-fit:contain;flex-shrink:0;align-self:flex-start;margin-top:3px}
 .plugins-info{flex:1;min-width:0}

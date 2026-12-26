@@ -42,7 +42,7 @@ test('rejects internal pages, credentials and oversized URLs', () => {
 });
 test('toolbar requests external protocol from source tab without helper pages', async () => {
   handlers.install();
-  assert.equal(menu.title, '一键剪藏');
+  assert.equal(menu.title, '一键收藏');
   assert.ok(menu.contexts.includes('action'));
   await handlers.toolbar({id:7,url:'https://example.com/page',title:'当前页面'});
   assert.equal(navigations.at(-1).id, 7);
@@ -70,6 +70,6 @@ test('invalid pages and protocol API errors show toolbar error; next attempt cle
   failNavigation = false;
   await handlers.toolbar({id:9,url:'https://example.com'});
   assert.equal(badges.at(-1).text, '');
-  assert.equal(titles.at(-1).title, '一键剪藏到 Tiker');
+  assert.equal(titles.at(-1).title, '一键收藏到 Tiker');
   await handlers.toolbar({url:'https://example.com'});
 });

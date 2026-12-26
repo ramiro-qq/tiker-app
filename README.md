@@ -18,7 +18,7 @@
 
 | 功能 | 可以做什么 |
 | --- | --- |
-| 收藏 | 剪藏网页，核对 AI 建议的标题、简介、目录和标签后保存。 |
+| 收藏 | 收藏网页，核对 AI 建议的标题、简介、目录和标签后保存。 |
 | 快读 | 阅读单篇文章或多页教程，查看处理进度，预览或下载笔记。 |
 | 探知 | 围绕学习目标检索资料、核对来源，生成可下载或归档的学习材料。 |
 | 文档 | 编辑 Markdown、思维导图和白板，拖拽调整目录和顺序，预览 PDF、表格与图片。 |
@@ -34,6 +34,11 @@
 </details>
 
 ## 版本与升级
+
+### v0.1.5 新变化
+
+- 点击侧栏底部「设置」上方的「插件」，即可下载「Tiker 一键收藏」并查看 Chrome 和 Edge 的安装步骤。页面只显示下载和安装说明。
+- 安装后，点击浏览器工具栏的 Tiker 图标，或右键选择「一键收藏」，即可将当前网页的链接和标题填入收藏任务。
 
 ### v0.1.4 新变化
 
@@ -64,14 +69,14 @@
 
 ### 下载选择
 
-桌面源码 **0.1.4**，剪藏扩展 **1.0.5**。安装包以 [Releases 附件](https://github.com/ramiro-qq/tiker-app/releases) 为准，详见[更新记录](CHANGELOG.md)。附件文件名带版本号，例如 `Tiker-0.1.4-macos-arm64.dmg`、`Tiker-0.1.4-windows-x64.exe`；浏览器扩展固定为 `Tiker-clipper.zip`，校验清单为 `SHA256SUMS.txt`。
+桌面源码 **0.1.5**，收藏扩展 **1.0.5**。安装包以 [Releases 附件](https://github.com/ramiro-qq/tiker-app/releases) 为准，详见[更新记录](CHANGELOG.md)。附件文件名带版本号，例如 `Tiker-0.1.5-macos-arm64.dmg`、`Tiker-0.1.5-windows-x64.exe`；浏览器扩展固定为 `Tiker-clipper.zip`，校验清单为 `SHA256SUMS.txt`。
 
 - macOS：按芯片选择 Apple Silicon 或 Intel 版 DMG。应用尚未做 Apple 签名与公证，首次打开如提示「未打开 Tiker」或无法验证开发者，先点「完成」（不要点「移到废纸篓」），再到「系统设置 → 隐私与安全性」拉到最下方点「仍要打开」；也可将 Tiker 拖入「应用程序」后执行 `xattr -dr com.apple.quarantine /Applications/Tiker.app`。
 - Windows x64：EXE 或 MSI；Linux x64：AppImage、DEB 或 RPM。
 
 ## 模型与隐私
 
-- 探知默认使用首个可用的自定义模型；剪藏使用设置中的默认模型。
+- 探知默认使用首个可用的自定义模型；收藏使用设置中的默认模型。
 - 资料库保存在本机。模型配置和 API Key 以**明文**保存在本机 `model.json`，请勿分享。
 - 使用 AI 时，相关问题、网页或资料内容会发送给所选模型服务。请先确认内容适合发送。
 

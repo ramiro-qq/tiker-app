@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Tiker 一键剪藏",
+  "name": "Tiker 一键收藏",
   "version": "1.0.5",
-  "description": "一键唤起 Tiker，将当前网页的链接与标题填入剪藏任务。",
+  "description": "一键唤起 Tiker，将当前网页的链接与标题填入收藏任务。",
   "minimum_chrome_version": "109",
   "permissions": [
     "activeTab",
@@ -13,7 +13,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "一键剪藏到 Tiker",
+    "default_title": "一键收藏到 Tiker",
     "default_icon": {
       "16": "icons/16.png",
       "24": "icons/24.png",
